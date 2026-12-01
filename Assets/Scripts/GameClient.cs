@@ -28,6 +28,8 @@ public class GameClient : Singleton<GameClient>
     [SerializeField] private CharacterGridManager characterGridManager;
 
     private Button characterSelectorBackgroundButton;
+    private Button upgradeButton;
+    private CharacterUpgradeWindow characterUpgradeWindow;
     private string selectedCharacterId;
     private int characterSelectionGeneration;
     private int cardSelectionGeneration;
@@ -58,6 +60,10 @@ public class GameClient : Singleton<GameClient>
     {
         SubscribeToCardSelector();
         InitializeCharacterSelectorBackground();
+        if (mainCanvas != null)
+        {
+            characterUpgradeWindow = CharacterUpgradeWindow.Create(mainCanvas.transform, this);
+        }
         if (trainingButton != null)
         {
             trainingButton.onClick.AddListener(OnTrainingButtonClicked);
@@ -65,6 +71,7 @@ public class GameClient : Singleton<GameClient>
         }
         if (battleButton != null)
         {
+            CreateUpgradeButton();
             battleButton.onClick.AddListener(OnBattleButtonClicked);
             battleButton.gameObject.SetActive(false);
         }
@@ -95,6 +102,11 @@ public class GameClient : Singleton<GameClient>
         if (battleButton != null)
         {
             battleButton.onClick.RemoveListener(OnBattleButtonClicked);
+        }
+
+        if (upgradeButton != null)
+        {
+            upgradeButton.onClick.RemoveListener(OpenCharacterUpgradeWindow);
         }
 
         if (supportCardTeamSelector != null)
@@ -132,6 +144,10 @@ public class GameClient : Singleton<GameClient>
             if (battleButton != null)
             {
                 battleButton.gameObject.SetActive(true);
+            }
+            if (upgradeButton != null)
+            {
+                upgradeButton.gameObject.SetActive(true);
             }
 
             FetchTrainingState();
@@ -242,6 +258,7 @@ public class GameClient : Singleton<GameClient>
             return;
         }
 
+        SetUpgradeButtonVisible(false);
         int selectionGeneration = ++characterSelectionGeneration;
         characterSelectorBackground.SetActive(true);
         FetchCharacterSelection(characterId =>
@@ -254,9 +271,44 @@ public class GameClient : Singleton<GameClient>
                 if (selectionGeneration == characterSelectionGeneration)
                 {
                     characterSelectorBackground.SetActive(false);
+                    SetUpgradeButtonVisible(true);
                     ShowStatus($"Failed to load saved character selection: {error}");
                 }
             });
+    }
+
+    private void CreateUpgradeButton()
+    {
+        upgradeButton = Instantiate(battleButton, battleButton.transform.parent, false);
+        upgradeButton.gameObject.name = "UpgradeButton";
+        RectTransform missionRect = battleButton.GetComponent<RectTransform>();
+        RectTransform upgradeRect = upgradeButton.GetComponent<RectTransform>();
+        upgradeRect.anchoredPosition = missionRect.anchoredPosition
+            + new Vector2(0f, missionRect.rect.height + 12f);
+        TMP_Text label = upgradeButton.GetComponentInChildren<TMP_Text>(true);
+        if (label == null)
+        {
+            Debug.LogError("Could not create the home upgrade button label.", this);
+            Destroy(upgradeButton.gameObject);
+            upgradeButton = null;
+            return;
+        }
+
+        label.text = "Upgrade";
+        upgradeButton.onClick.RemoveAllListeners();
+        upgradeButton.onClick.AddListener(OpenCharacterUpgradeWindow);
+        upgradeButton.gameObject.SetActive(false);
+    }
+
+    private void OpenCharacterUpgradeWindow()
+    {
+        if (characterUpgradeWindow == null)
+        {
+            ShowStatus("Character upgrade window is unavailable.");
+            return;
+        }
+
+        characterUpgradeWindow.Open();
     }
 
     private void HandleCharacterSelected(int selectionGeneration, OwnedCharacterData character)
@@ -330,6 +382,7 @@ public class GameClient : Singleton<GameClient>
         }
 
         selectedCharacterId = null;
+        SetUpgradeButtonVisible(true);
     }
 
     private void OpenCardSelector()
@@ -337,6 +390,7 @@ public class GameClient : Singleton<GameClient>
         SubscribeToCardSelector();
         if (supportCardTeamSelector == null)
         {
+            SetUpgradeButtonVisible(true);
             ShowStatus("Card selector is not assigned.");
             return;
         }
@@ -385,6 +439,15 @@ public class GameClient : Singleton<GameClient>
         cardSelectionGeneration++;
         selectedCharacterId = null;
         isStartingTraining = false;
+        SetUpgradeButtonVisible(true);
+    }
+
+    private void SetUpgradeButtonVisible(bool visible)
+    {
+        if (upgradeButton != null)
+        {
+            upgradeButton.gameObject.SetActive(visible);
+        }
     }
 
     private void StartTrainingWithCards(SupportCardData[] selectedCards)
@@ -1018,6 +1081,128 @@ public class GameClient : Singleton<GameClient>
         }, error => onError?.Invoke(error)));
     }
 
+    public void UpgradePlayerCharacter(
+        string characterId,
+        Action<OwnedCharacterData> onSuccess,
+        Action<string> onError = null)
+    {
+        if (!IsLoggedIn)
+        {
+            onError?.Invoke("Connect to a player before upgrading characters.");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(characterId))
+        {
+            onError?.Invoke("Character ID cannot be empty.");
+            return;
+        }
+
+        string playerId = CurrentPlayer.playerId;
+        string query = $"/player-characters/{UnityWebRequest.EscapeURL(characterId)}/upgrade"
+            + $"?player_id={UnityWebRequest.EscapeURL(playerId)}";
+        StartCoroutine(PostWithResponse(query, "{}", json =>
+        {
+            PlayerCharacterResponse response = JsonUtility.FromJson<PlayerCharacterResponse>(json);
+            if (response == null || !response.success || response.player_id != playerId
+                || response.character == null || response.character.character_id != characterId
+                || response.character.tier < 1 || response.character.tier > 5
+                || response.character.shards < 0)
+            {
+                throw new FormatException("response did not contain the upgraded player character");
+            }
+
+            onSuccess?.Invoke(response.character);
+        }, error => onError?.Invoke(error)));
+    }
+
+    public void UpgradeSupportCard(
+        string cardId,
+        Action<SupportCardData> onSuccess,
+        Action<string> onError = null)
+    {
+        if (!IsLoggedIn)
+        {
+            onError?.Invoke("Connect to a player before upgrading support cards.");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(cardId))
+        {
+            onError?.Invoke("Support card ID cannot be empty.");
+            return;
+        }
+
+        string playerId = CurrentPlayer.playerId;
+        string query = $"/player-support-cards/{UnityWebRequest.EscapeURL(cardId)}/upgrade"
+            + $"?player_id={UnityWebRequest.EscapeURL(playerId)}";
+        StartCoroutine(PostWithResponse(query, "{}", json =>
+        {
+            PlayerSupportCardUpgradeResponse response =
+                JsonUtility.FromJson<PlayerSupportCardUpgradeResponse>(json);
+            if (response == null || !response.success || response.player_id != playerId
+                || response.support_card == null || response.support_card.id != cardId
+                || response.support_card.copy_level < 1 || response.support_card.copy_level > 5
+                || response.support_card.multiples < 0)
+            {
+                throw new FormatException("response did not contain the upgraded support card");
+            }
+
+            onSuccess?.Invoke(response.support_card);
+        }, error => onError?.Invoke(error)));
+    }
+
+    public void ShredExcessSupportCards(
+        Action<PlayerSupportCardShredResponse> onSuccess,
+        Action<string> onError = null)
+    {
+        if (!IsLoggedIn)
+        {
+            onError?.Invoke("Connect to a player before shredding support cards.");
+            return;
+        }
+
+        string playerId = CurrentPlayer.playerId;
+        string query = $"/player-support-cards/shred?player_id={UnityWebRequest.EscapeURL(playerId)}";
+        StartCoroutine(PostWithResponse(query, "{}", json =>
+        {
+            PlayerSupportCardShredResponse response = JsonUtility.FromJson<PlayerSupportCardShredResponse>(json);
+            if (response == null || !response.success || response.player_id != playerId
+                || response.tier1_dust_added < 0 || response.tier2_dust_added < 0
+                || response.tier3_dust_added < 0 || response.support_cards == null || response.stats == null)
+            {
+                throw new FormatException("response did not contain support card shred results");
+            }
+
+            onSuccess?.Invoke(response);
+        }, error => onError?.Invoke(error)));
+    }
+
+    public void ShredMaxedCharacterShards(
+        Action<PlayerCharacterShredResponse> onSuccess,
+        Action<string> onError = null)
+    {
+        if (!IsLoggedIn)
+        {
+            onError?.Invoke("Connect to a player before shredding character shards.");
+            return;
+        }
+
+        string playerId = CurrentPlayer.playerId;
+        string query = $"/player-characters/shred?player_id={UnityWebRequest.EscapeURL(playerId)}";
+        StartCoroutine(PostWithResponse(query, "{}", json =>
+        {
+            PlayerCharacterShredResponse response = JsonUtility.FromJson<PlayerCharacterShredResponse>(json);
+            if (response == null || !response.success || response.player_id != playerId
+                || response.character_shards_added < 0 || response.characters == null || response.stats == null)
+            {
+                throw new FormatException("response did not contain character shard shred results");
+            }
+
+            onSuccess?.Invoke(response);
+        }, error => onError?.Invoke(error)));
+    }
+
     public void FetchFinishedTrainees(Action<FinishedTraineeData[]> onSuccess, Action<string> onError)
     {
         if (!IsLoggedIn)
@@ -1198,12 +1383,15 @@ public class GameClient : Singleton<GameClient>
     }
 
     /// <summary>
-    /// Shows the logged-in player's name and tokens, optionally followed by an error line.
+    /// Shows the logged-in player's currencies, optionally followed by an error line.
     /// </summary>
     public void ShowStatus(string errorMessage = null)
     {
         string text = IsLoggedIn
-            ? $"Logged in as: {CurrentPlayer.DisplayName}\nTokens: {CurrentPlayer.Tokens}"
+            ? $"Logged in as: {CurrentPlayer.DisplayName}\n"
+                + $"Tokens: {CurrentPlayer.Tokens} | Character-shard: {CurrentPlayer.stats.character_shards}\n"
+                + $"Tier1-dust: {CurrentPlayer.stats.tier1_dust} | Tier2-dust: {CurrentPlayer.stats.tier2_dust}"
+                + $" | Tier3-dust: {CurrentPlayer.stats.tier3_dust}"
             : string.Empty;
         if (!string.IsNullOrEmpty(errorMessage))
         {

@@ -103,6 +103,8 @@ public static class BoosterPackSetup
                 cardImgs.Add(child.GetComponent<Image>());
             }
         }
+        cardRects.Reverse();
+        cardImgs.Reverse();
 
         SerializedObject so = new SerializedObject(controller);
         so.FindProperty("boosterRoot").objectReferenceValue = rootRect;

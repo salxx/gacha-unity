@@ -153,6 +153,7 @@ public class CharacterData
     public string title;
     public int tier; // 1 to 5 stars (pulled at 1 to 3, upgradeable to 5)
     public int skill_points = 0;
+    public CharacterCatalogData data;
     public Traits traits = new Traits();
     public Traits growth = new Traits();
     public PositionAffinity affinity = new PositionAffinity();
@@ -171,6 +172,12 @@ public class CharacterData
         }
         return sb.ToString();
     }
+}
+
+[Serializable]
+public class CharacterCatalogData
+{
+    public Traits base_traits;
 }
 
 [Serializable]
@@ -233,18 +240,33 @@ public class SupportCardData
     public string id;
     public string characterId;
     public string character_id; // as serialized in training runs
+    public string character_name;
     public string title;
     public int tier; // 1 (C), 2 (R), 3 (SR)
     public string facility; // "power" | "agility" | "impact" | "defense" | "finesse"
     public int facility_boost = 1;
     public int skill_point_bonus = 0;
     public int level = 1;
+    public int copy_level = 1;
+    public int multiples;
     public int bond = 20; // 0 to 100%
     public string[] skills = Array.Empty<string>();
 
     public string CharacterId => !string.IsNullOrWhiteSpace(character_id) ? character_id : characterId;
+    public string CharacterName => !string.IsNullOrWhiteSpace(character_name) ? character_name : CharacterId;
     public int MaxLevel => 20 + Tiers.Clamp(tier) * 10; // 30 / 40 / 50
     public bool IsRainbowEligible => bond >= 80;
+    public string CopyLevelDisplay => FormatCopyLevel(copy_level);
+
+    public static string FormatCopyLevel(int copyLevel)
+    {
+        if (copyLevel < 1 || copyLevel > 5)
+        {
+            return string.Empty;
+        }
+
+        return new string('\u25CF', copyLevel) + new string('\u25CB', 5 - copyLevel);
+    }
 }
 
 [Serializable]
@@ -532,11 +554,50 @@ public class PlayerCharactersResponse
 }
 
 [Serializable]
+public class PlayerCharacterResponse
+{
+    public bool success;
+    public string player_id;
+    public OwnedCharacterData character;
+}
+
+[Serializable]
+public class PlayerSupportCardUpgradeResponse
+{
+    public bool success;
+    public string player_id;
+    public SupportCardData support_card;
+}
+
+[Serializable]
+public class PlayerSupportCardShredResponse
+{
+    public bool success;
+    public string player_id;
+    public int tier1_dust_added;
+    public int tier2_dust_added;
+    public int tier3_dust_added;
+    public SupportCardData[] support_cards;
+    public PlayerStats stats;
+}
+
+[Serializable]
+public class PlayerCharacterShredResponse
+{
+    public bool success;
+    public string player_id;
+    public int character_shards_added;
+    public OwnedCharacterData[] characters;
+    public PlayerStats stats;
+}
+
+[Serializable]
 public class OwnedCharacterData
 {
     public string character_id;
     public CharacterData character;
     public int tier;
+    public int shards;
 }
 
 [Serializable]

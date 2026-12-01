@@ -5,6 +5,8 @@ using System;
 
 public class CardGridItem : MonoBehaviour
 {
+    private const string CopyLevelIndicatorName = "CopyLevelIndicator";
+
     [SerializeField] private TextMeshProUGUI itemText;
     [SerializeField] private Button itemButton; // Best practice: add a Button component to the Image
 
@@ -125,7 +127,77 @@ public class CardGridItem : MonoBehaviour
             }
         }
 
-        itemText.text = $"{Tiers.ShortName(card.tier)}\n{card.facility?.ToUpperInvariant()}\n{card.title}";
+        itemText.rectTransform.anchorMin = new Vector2(0.04f, 0.16f);
+        itemText.rectTransform.anchorMax = new Vector2(0.96f, 0.32f);
+        itemText.rectTransform.offsetMin = Vector2.zero;
+        itemText.rectTransform.offsetMax = Vector2.zero;
+        itemText.alignment = TextAlignmentOptions.Center;
+        itemText.enableAutoSizing = true;
+        itemText.fontSizeMin = 10f;
+        itemText.fontSizeMax = 16f;
+        itemText.text = $"{card.CharacterName}\n{card.title}";
+        SetCopyLevelDisplay(card, button, context);
+    }
+
+    public static void ClearCopyLevelDisplay(Button button)
+    {
+        if (button == null)
+        {
+            return;
+        }
+
+        Transform indicator = button.transform.Find(CopyLevelIndicatorName);
+        if (indicator != null)
+        {
+            indicator.gameObject.SetActive(false);
+        }
+
+        TMP_Text itemText = button.GetComponentInChildren<TMP_Text>(true);
+        if (itemText != null)
+        {
+            itemText.rectTransform.anchorMin = Vector2.zero;
+            itemText.rectTransform.anchorMax = Vector2.one;
+            itemText.rectTransform.offsetMin = Vector2.zero;
+            itemText.rectTransform.offsetMax = Vector2.zero;
+        }
+    }
+
+    private static void SetCopyLevelDisplay(SupportCardData card, Button button, Component context)
+    {
+        if (card.copy_level < 1 || card.copy_level > 5)
+        {
+            Debug.LogError($"Cannot display support card with invalid copy level {card.copy_level}.", context);
+            return;
+        }
+
+        Transform indicator = button.transform.Find(CopyLevelIndicatorName);
+        if (indicator == null)
+        {
+            GameObject indicatorObject = new GameObject(
+                CopyLevelIndicatorName, typeof(RectTransform), typeof(CanvasRenderer), typeof(TextMeshProUGUI));
+            indicatorObject.layer = button.gameObject.layer;
+            indicatorObject.transform.SetParent(button.transform, false);
+            indicator = indicatorObject.transform;
+            RectTransform rect = (RectTransform)indicatorObject.transform;
+            rect.anchorMin = new Vector2(0.16f, 0.02f);
+            rect.anchorMax = new Vector2(0.84f, 0.15f);
+            rect.offsetMin = Vector2.zero;
+            rect.offsetMax = Vector2.zero;
+            TextMeshProUGUI circles = indicatorObject.GetComponent<TextMeshProUGUI>();
+            circles.fontSize = 18f;
+            circles.enableAutoSizing = true;
+            circles.fontSizeMin = 12f;
+            circles.fontSizeMax = 18f;
+            circles.alignment = TextAlignmentOptions.Center;
+            circles.color = Color.white;
+            circles.raycastTarget = false;
+            Outline outline = indicatorObject.AddComponent<Outline>();
+            outline.effectColor = Color.black;
+            outline.effectDistance = new Vector2(1f, -1f);
+        }
+
+        indicator.gameObject.SetActive(true);
+        indicator.GetComponent<TMP_Text>().text = card.CopyLevelDisplay;
     }
 
     private void HandleClick()

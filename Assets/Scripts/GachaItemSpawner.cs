@@ -92,6 +92,7 @@ public class GachaItemSpawner : Singleton<GachaItemSpawner>
     private GachaReward[] queuedRewards;
     private int maxRevealedIndex = -1;
     private bool isRevealing;
+    private bool showingBoosterSummary;
     private Coroutine revealCoroutine;
     private GameObject activePlaceholder;
     private AudioSource audioSource;
@@ -170,6 +171,7 @@ public class GachaItemSpawner : Singleton<GachaItemSpawner>
         StopReveal();
         DestroyAll(spawnedItems);
         ClearPullIndicators();
+        showingBoosterSummary = false;
         boosterPack.ResetAndHide();
         queuedRewards = null;
         EndSequence();
@@ -244,6 +246,7 @@ public class GachaItemSpawner : Singleton<GachaItemSpawner>
     {
         queuedRewards = (GachaReward[])rewards.Clone();
         maxRevealedIndex = -1;
+        showingBoosterSummary = false;
         IsSequenceActive = true;
 
         SetSequenceControlsVisible(true);
@@ -312,6 +315,12 @@ public class GachaItemSpawner : Singleton<GachaItemSpawner>
 
     private void AdvanceBoosterSequence()
     {
+        if (showingBoosterSummary)
+        {
+            ClearSpawnedItems();
+            return;
+        }
+
         int nextIndex = maxRevealedIndex + 1;
         if (nextIndex < queuedRewards.Length)
         {
@@ -320,12 +329,18 @@ public class GachaItemSpawner : Singleton<GachaItemSpawner>
         }
         else
         {
-            ClearSpawnedItems();
+            showingBoosterSummary = true;
+            StopReveal();
+            rewardInfoText.gameObject.SetActive(false);
+            boosterPack.ShowSummaryGrid();
+            nextButton.interactable = true;
+            nextPullToggle.interactable = false;
         }
     }
 
     private void DisplaySupportCardAt(int index)
     {
+        showingBoosterSummary = false;
         boosterPack.ShowCardAtCenter(index);
         ShowRewardInfo(queuedRewards[index]);
     }

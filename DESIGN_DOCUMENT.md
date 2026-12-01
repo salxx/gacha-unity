@@ -58,6 +58,7 @@ All catalog entries and gacha pull returns use an integer `tier` value (`1`, `2`
 - Base entity required to enter Training Mode.
 - Initial pull tier is `1` (1★), `2` (2★), or `3` (3★).
 - **Ascension System**: All characters can be upgraded up to **5★** (5 Stars) by spending duplicate pulls / shards of that character (akin to *Umamusume*).
+- Character ascension costs are 50, 100, 200, and 500 character shards for the 1★→2★, 2★→3★, 3★→4★, and 4★→5★ upgrades respectively.
 - Base schema contains `base_traits` (see 3.5), `growth` bonuses, positional `affinity` and a unique `gear`.
 - **Example Data Contract**:
   ```json
@@ -223,6 +224,12 @@ Five traits are improved in Training Mode (akin to *Umamusume* stats) and drive 
   - `GET /`: Health check.
   - `GET /connect?player_id={id}`: Player handshake and profile load.
   - `GET /player-stats?player_id={id}`: Player token and trait shard balances and pack stats.
+  - `GET /player-characters?player_id={id}`: Owned characters with catalog data, current tier, and character-shard balance.
+  - `POST /player-characters/{character_id}/upgrade?player_id={id}`: Atomically spends the tier's required character shards, increases the owned character by one tier (up to 5), and returns the updated character.
+  - `GET /player-support-cards?player_id={id}`: Full support-card catalog enriched with the owner `character_name` and the player's `copy_level` (1–5) and spendable `multiples`; unpulled cards default to level 1 and zero multiples.
+  - `POST /player-support-cards/{card_id}/upgrade?player_id={id}`: Atomically spends one multiple to increase copy level by one, up to 5, without changing card tier or training `level`.
+  - `POST /player-support-cards/shred?player_id={id}`: Converts multiples beyond each card's five-copy cap into tier-specific dust (one dust per excess copy) and returns updated card progress and currency balances.
+  - `POST /player-characters/shred?player_id={id}`: Converts shards from 5-star characters into global `character_shards` at a 1:1 rate, returning updated characters and currency balances.
   - `GET /daily-login?player_id={id}`: Current UTC reward date, availability, reward list, and player stats.
   - `POST /daily-login/claim?player_id={id}&date={UTC-date}`: Atomically claim the displayed reward and return updated player stats. Retrying a claimed date does not award it twice; an expired unclaimed date must be checked again.
   - `GET /gacha-pack?player_id={id}&target={character|support_card}`: Executes 10-pull pack on target banner returning integer tiers (`tier: 1..3`) and debits tokens.
@@ -240,21 +247,23 @@ Five traits are improved in Training Mode (akin to *Umamusume* stats) and drive 
 - **Data Stores**:
   - `data/characters.json`: Character catalog definitions with integer `tier` (`1`, `2`, `3`).
   - `data/support_cards.json`: Support card catalog definitions with integer `tier` (`1`, `2`, `3`) and assigned `facility`.
-  - MongoDB `users`: Player profiles, tokens, and trait shard balances.
+  - MongoDB `users`: Player profiles, tokens, trait shards, global character-shards, and tier-specific card dust.
+  - MongoDB `user_support_cards`: Player support-card copy levels and spendable duplicate multiples.
   - MongoDB `training_runs`: Active training run states.
 
 - **Response Contract**:
   - Every pulled reward carries `type` (`character` | `support_card`) and `awarded_at`.
-  - `/connect`, `/player-stats` and `/gacha-pack` all return the same `stats` object (`name`, `tokens`, `trait_shards`, `packs_opened`, `ssr_offset`, `sr_offset`). `trait_shards` contains the five trait balances.
+  - `/connect`, `/player-stats` and `/gacha-pack` all return the same `stats` object (`name`, `tokens`, `trait_shards`, `character_shards`, `tier1_dust`, `tier2_dust`, `tier3_dust`, `packs_opened`, `ssr_offset`, `sr_offset`). `trait_shards` contains the five trait balances.
 
 ### 5.2 Frontend (Unity C#)
 - **Data Structures** (`GachaData.cs`, `PlayerData.cs`):
   - `Tiers`: tier constants (`Rare`/`SuperRare`/`SSR` = 1/2/3), `Clamp()` and `ShortName()` (`R`/`SR`/`SSR`).
   - `GachaReward`: wire format of a pulled item (`id`, `name`, `tier`, `type`, `data`). Provides `IsSupportCard`, `ToCharacter()`, `ToSupportCard()` and the display `Label`.
   - `CharacterData`: `id`, `name`, `tier` (1–5 stars), `traits`, `growth`, `affinity`, `gear`; `StarsDisplay` (`"1★"`…`"5★"`).
+  - `OwnedCharacterData`: owned `character_id`, catalog character, current `tier`, and character `shards`; the home upgrade window has Characters and Cards tabs, posts upgrades, and previews batch shredding before acceptance.
   - `Traits` (power/agility/impact/defense/finesse), `PositionAffinity` (front/close/mid/back, `Rank()`, `Grade()`, `Ceiling()`, `IsValidDefault()`), `GearData`, `TraitMath` (baseline PvE & growth formulas).
-  - `SupportCardData`: `id`, `name`, `tier` (1–3), `level`, `skills[]`; `MaxLevel` (30/40/50).
-  - `PlayerData`: `playerId`, server `stats`, and the rosters of acquired characters and support cards.
+  - `SupportCardData`: `id`, `character_name`, `title`, `tier` (1–3), training `level`, copy `copy_level` (1–5), spendable `multiples`, and `skills[]`; `MaxLevel` (30/40/50). Card upgrade and training selection show the owning character name before the card title, and the training card-selection UI shows five filled/empty circles for copy level.
+  - `PlayerData`: `playerId`, server `stats` (tokens, character-shards, and tier-specific dust), and the rosters of acquired characters and support cards.
 - **Scene Singletons** (`Singleton<T>`, registered in `Awake`, use `X.Instance` from `Start` or later — never link them in the Inspector):
   - `GameClient`: login, stats refresh and pack pulls (`Pull(banner)`); events `OnLoginSuccess`, `OnPullStarted`, `OnPullFinished`.
   - `GachaItemSpawner`: presents rewards (`Line` or `SingleItemOnClick` with anticipation reveal, pull indicators and Skip Rares); events `OnSequenceStarted`, `OnSequenceEnded`.

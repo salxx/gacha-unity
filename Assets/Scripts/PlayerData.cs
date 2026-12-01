@@ -17,6 +17,10 @@ public class PlayerStats
     public string name;
     public int tokens;
     public TraitShardBalances trait_shards = new TraitShardBalances();
+    public int character_shards;
+    public int tier1_dust;
+    public int tier2_dust;
+    public int tier3_dust;
     public int packs_opened;
     public int ssr_offset;
     public int sr_offset; // Backwards compatible alias

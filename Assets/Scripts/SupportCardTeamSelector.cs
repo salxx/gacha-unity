@@ -42,6 +42,7 @@ public class SupportCardTeamSelector : MonoBehaviour
     private void Awake()
     {
         InitializeSelectorButton();
+        InitializeSelectorBackgroundClickAbsorber();
         InitializeBackgroundButton();
 
         if (cardButtons == null || cardButtons.Length != RequiredCardCount)
@@ -285,6 +286,7 @@ public class SupportCardTeamSelector : MonoBehaviour
                     image.sprite = defaultFacilitySprites[i];
                 }
             }
+            CardGridItem.ClearCopyLevelDisplay(button);
         }
 
         UpdateContinueButton();
@@ -383,6 +385,34 @@ public class SupportCardTeamSelector : MonoBehaviour
         selectorButton.targetGraphic = selectorImage;
         selectorButton.transition = Selectable.Transition.None;
         selectorButton.onClick.AddListener(CancelSelection);
+    }
+
+    private void InitializeSelectorBackgroundClickAbsorber()
+    {
+        Transform cardBackground = transform.Find("CardBackGround");
+        if (cardBackground == null)
+        {
+            Debug.LogError("Support card selector does not have a CardBackGround child.", this);
+            return;
+        }
+
+        Image backgroundImage = cardBackground.GetComponent<Image>();
+        if (backgroundImage == null)
+        {
+            Debug.LogError("CardBackGround does not have an Image component.", this);
+            return;
+        }
+
+        backgroundImage.raycastTarget = true;
+        Button clickAbsorber = cardBackground.GetComponent<Button>();
+        if (clickAbsorber == null)
+        {
+            clickAbsorber = cardBackground.gameObject.AddComponent<Button>();
+        }
+
+        clickAbsorber.targetGraphic = backgroundImage;
+        clickAbsorber.transition = Selectable.Transition.None;
+        clickAbsorber.navigation = new Navigation { mode = Navigation.Mode.None };
     }
 
     private void CancelSelection()
