@@ -36,6 +36,7 @@ public class CharacterGridItem : MonoBehaviour
 
         characterImage.sprite = Resources.Load<Sprite>($"Images/Characters/{character.character_id}");
         characterImage.preserveAspect = true;
+        RightClickValuePopup.BindOwnedCharacter(gameObject, character, characterImage.sprite);
         itemButton.transition = Selectable.Transition.None;
         itemButton.targetGraphic = characterImage;
         CreateCharacterLabel();

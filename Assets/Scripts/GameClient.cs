@@ -27,6 +27,7 @@ public class GameClient : Singleton<GameClient>
     [SerializeField] private GameObject characterSelectorBackground;
     [SerializeField] private CharacterGridManager characterGridManager;
 
+    private Sprite loginButtonSprite;
     private Button characterSelectorBackgroundButton;
     private Button upgradeButton;
     private CharacterUpgradeWindow characterUpgradeWindow;
@@ -62,7 +63,10 @@ public class GameClient : Singleton<GameClient>
         InitializeCharacterSelectorBackground();
         if (mainCanvas != null)
         {
-            characterUpgradeWindow = CharacterUpgradeWindow.Create(mainCanvas.transform, this);
+            LoginScript loginScript = FindObjectOfType<LoginScript>();
+            loginButtonSprite = loginScript == null ? null : loginScript.LoginButtonSprite;
+            characterUpgradeWindow =
+                CharacterUpgradeWindow.Create(mainCanvas.transform, this, loginButtonSprite);
         }
         if (trainingButton != null)
         {
@@ -502,7 +506,7 @@ public class GameClient : Singleton<GameClient>
         }
         if (battleTeamSelector == null)
         {
-            battleTeamSelector = BattleTeamSelector.Create(mainCanvas.transform, this);
+            battleTeamSelector = BattleTeamSelector.Create(mainCanvas.transform, this, loginButtonSprite);
         }
         battleTeamSelector.Open();
     }

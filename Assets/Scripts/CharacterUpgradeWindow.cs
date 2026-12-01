@@ -14,15 +14,20 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
 
     private static readonly Color PanelColor = new Color(0.97f, 0.97f, 0.97f, 1f);
     private static readonly Color ButtonColor = new Color(0.88f, 0.88f, 0.88f, 1f);
+    private static readonly Color DisabledConfirmColor = new Color(0.70f, 0.78f, 0.70f, 0.9f);
 
     private readonly List<OwnedCharacterData> characters = new List<OwnedCharacterData>();
     private readonly List<SupportCardData> supportCards = new List<SupportCardData>();
+    private Sprite confirmationButtonSprite;
     private GameClient client;
     private RectTransform gridContent;
     private RectTransform traitChangesRoot;
+    private RectTransform cardChangesRoot;
+    private readonly TMP_Text[] cardChangeValues = new TMP_Text[5];
     private TMP_Text statusText;
     private TMP_Text popupTitle;
     private GameObject popupRoot;
+    private Image popupPortrait;
     private TMP_Text popupDetails;
     private TMP_Text popupStatus;
     private TMP_Text popupUpgradeLabel;
@@ -39,16 +44,22 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
     private bool dataLoading;
     private int generation;
 
-    public static CharacterUpgradeWindow Create(Transform parent, GameClient gameClient)
+    public static CharacterUpgradeWindow Create(
+        Transform parent, GameClient gameClient, Sprite confirmationButtonSprite)
     {
         Image background = MakeImage(parent, "CharacterUpgradeWindow",
-            new Color(0f, 0f, 0f, 0.55f), Vector2.zero, Vector2.one);
+            new Color(0f, 0f, 0f, 0.9f), Vector2.zero, Vector2.one);
         Button backgroundButton = background.gameObject.AddComponent<Button>();
         backgroundButton.targetGraphic = background;
         backgroundButton.transition = Selectable.Transition.None;
         backgroundButton.navigation = new Navigation { mode = Navigation.Mode.None };
         CharacterUpgradeWindow window = background.gameObject.AddComponent<CharacterUpgradeWindow>();
         window.client = gameClient;
+        window.confirmationButtonSprite = confirmationButtonSprite;
+        if (confirmationButtonSprite == null)
+        {
+            Debug.LogError("Could not get the confirmation button sprite from the login button.", window);
+        }
         backgroundButton.onClick.AddListener(window.Close);
         window.BuildUi();
         window.gameObject.SetActive(false);
@@ -122,6 +133,8 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
         shredButton = MakeButton(panel.transform, "Shred",
             new Vector2(0.66f, 0.765f), new Vector2(0.95f, 0.83f), out TMP_Text shredLabel);
         shredLabel.text = "Shred Excess";
+        SetButtonSprite(shredButton, confirmationButtonSprite);
+        SetGreenButtonColors(shredButton);
         shredButton.onClick.AddListener(ShowShredConfirmation);
         UpdateShredButton();
 
@@ -154,7 +167,7 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
     private void BuildUpgradePopup()
     {
         Image popupBackground = MakeImage(transform, "UpgradePopup",
-            new Color(0f, 0f, 0f, 0.55f), Vector2.zero, Vector2.one);
+            new Color(0f, 0f, 0f, 0.9f), Vector2.zero, Vector2.one);
         popupRoot = popupBackground.gameObject;
         Button popupBackgroundButton = popupBackground.gameObject.AddComponent<Button>();
         popupBackgroundButton.targetGraphic = popupBackground;
@@ -162,28 +175,39 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
         popupBackgroundButton.navigation = new Navigation { mode = Navigation.Mode.None };
         popupBackgroundButton.onClick.AddListener(CloseUpgradePopup);
         Image panel = MakeImage(popupRoot.transform, "Panel", PanelColor,
-            new Vector2(0.30f, 0.30f), new Vector2(0.70f, 0.70f));
+            new Vector2(0.16f, 0.09f), new Vector2(0.84f, 0.91f));
         AddClickShield(panel);
-        popupTitle = MakeText(panel.transform, "Title", new Vector2(0.06f, 0.82f),
-            new Vector2(0.94f, 0.98f), 30f);
+        popupPortrait = MakeImage(panel.transform, "ItemPortrait", Color.white,
+            new Vector2(0.04f, 0.20f), new Vector2(0.40f, 0.83f));
+        popupPortrait.preserveAspect = true;
+        popupPortrait.raycastTarget = false;
+        popupTitle = MakeText(panel.transform, "Title", new Vector2(0.43f, 0.84f),
+            new Vector2(0.96f, 0.98f), 30f);
         popupTitle.text = "Upgrade Character";
         popupTitle.alignment = TextAlignmentOptions.Center;
-        popupDetails = MakeText(panel.transform, "Details", new Vector2(0.08f, 0.62f),
-            new Vector2(0.92f, 0.82f), 21f);
+        popupDetails = MakeText(panel.transform, "Details", new Vector2(0.43f, 0.63f),
+            new Vector2(0.96f, 0.83f), 21f);
         popupDetails.alignment = TextAlignmentOptions.Center;
+        popupDetails.richText = true;
         traitChangesRoot = MakeRect(panel.transform, "TraitChanges",
-            new Vector2(0.08f, 0.27f), new Vector2(0.92f, 0.61f));
-        popupStatus = MakeText(panel.transform, "Status", new Vector2(0.06f, 0.20f),
-            new Vector2(0.94f, 0.27f), 17f);
+            new Vector2(0.43f, 0.28f), new Vector2(0.96f, 0.62f));
+        cardChangesRoot = MakeRect(panel.transform, "CardChanges",
+            new Vector2(0.43f, 0.28f), new Vector2(0.96f, 0.62f));
+        BuildCardChangeRows();
+        cardChangesRoot.gameObject.SetActive(false);
+        popupStatus = MakeText(panel.transform, "Status", new Vector2(0.43f, 0.20f),
+            new Vector2(0.96f, 0.27f), 17f);
         popupStatus.alignment = TextAlignmentOptions.Center;
 
-        popupCancelButton = MakeButton(panel.transform, "Cancel",
-            new Vector2(0.08f, 0.05f), new Vector2(0.43f, 0.18f), out TMP_Text cancelLabel);
-        cancelLabel.text = "Cancel";
+        popupCancelButton = MakeButton(panel.transform, "Close",
+            new Vector2(0.91f, 0.91f), new Vector2(0.98f, 0.99f), out TMP_Text closeLabel);
+        closeLabel.text = "X";
         popupCancelButton.onClick.AddListener(CloseUpgradePopup);
 
         popupUpgradeButton = MakeButton(panel.transform, "Upgrade",
             new Vector2(0.57f, 0.05f), new Vector2(0.92f, 0.18f), out popupUpgradeLabel);
+        SetButtonSprite(popupUpgradeButton, confirmationButtonSprite);
+        SetGreenButtonColors(popupUpgradeButton);
         popupUpgradeButton.onClick.AddListener(ConfirmUpgrade);
         popupRoot.SetActive(false);
     }
@@ -194,6 +218,32 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
         shield.targetGraphic = panel;
         shield.transition = Selectable.Transition.None;
         shield.navigation = new Navigation { mode = Navigation.Mode.None };
+    }
+
+    private void BuildCardChangeRows()
+    {
+        string[] labels =
+        {
+            "Skill point bonus",
+            "Facility priority",
+            "Rainbow bonus",
+            "Training bonus",
+            "Recovery bonus"
+        };
+        for (int index = 0; index < labels.Length; index++)
+        {
+            float rowMin = 1f - (index + 1) / (float)labels.Length;
+            float rowMax = 1f - index / (float)labels.Length;
+            RectTransform row = MakeRect(cardChangesRoot, $"CardStatRow_{index}",
+                new Vector2(0f, rowMin), new Vector2(1f, rowMax));
+            TMP_Text label = MakeText(row, "Name",
+                new Vector2(0.02f, 0.05f), new Vector2(0.55f, 0.95f), 17f);
+            label.text = labels[index];
+            label.alignment = TextAlignmentOptions.MidlineLeft;
+            cardChangeValues[index] = MakeText(row, "Values",
+                new Vector2(0.57f, 0.05f), new Vector2(0.98f, 0.95f), 17f);
+            cardChangeValues[index].alignment = TextAlignmentOptions.MidlineRight;
+        }
     }
 
     private void LoadCharacters(int request, OwnedCharacterData[] loadedCharacters)
@@ -254,11 +304,12 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
                 new Vector2(0.05f, 0.31f), new Vector2(0.95f, 0.96f));
             portrait.preserveAspect = true;
             portrait.raycastTarget = false;
-            portrait.sprite = Resources.Load<Sprite>($"Images/Characters/{character.character_id}");
+            portrait.sprite = LoadCharacterPortrait(character.character_id);
             if (portrait.sprite == null)
             {
                 Debug.LogWarning($"Missing portrait for character {character.character_id}.", this);
             }
+            RightClickValuePopup.BindOwnedCharacter(button.gameObject, character, portrait.sprite);
 
             if (CanUpgrade(character))
             {
@@ -270,6 +321,30 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
 
             button.onClick.AddListener(() => ShowUpgradePopup(character));
         }
+    }
+
+    private void PopulateCardStatChanges(SupportCardData card)
+    {
+        SupportCardStatData stats = card.data;
+        int fromIndex = card.copy_level - 1;
+        int toIndex = GetCardPreviewTargetLevel(card) - 1;
+        cardChangeValues[0].text = $"{stats.skill_point_bonus[fromIndex]} -> {stats.skill_point_bonus[toIndex]}";
+        cardChangeValues[1].text = $"{stats.facility_priority[fromIndex]} -> {stats.facility_priority[toIndex]}";
+        cardChangeValues[2].text =
+            $"{stats.rainbow_bonus[fromIndex]}% -> {stats.rainbow_bonus[toIndex]}%";
+        cardChangeValues[3].text =
+            $"{stats.training_bonus[fromIndex]}% -> {stats.training_bonus[toIndex]}%";
+        cardChangeValues[4].text = $"{stats.recovery_bonus[fromIndex]} -> {stats.recovery_bonus[toIndex]}";
+    }
+
+    private static bool HasValidProgressions(SupportCardStatData stats)
+    {
+        return stats != null
+            && stats.skill_point_bonus != null && stats.skill_point_bonus.Length == 5
+            && stats.facility_priority != null && stats.facility_priority.Length == 5
+            && stats.rainbow_bonus != null && stats.rainbow_bonus.Length == 5
+            && stats.training_bonus != null && stats.training_bonus.Length == 5
+            && stats.recovery_bonus != null && stats.recovery_bonus.Length == 5;
     }
 
     private void AddSupportCardTile(SupportCardData card)
@@ -293,25 +368,12 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
             new Vector2(0.05f, 0.31f), new Vector2(0.95f, 0.96f));
         portrait.preserveAspect = true;
         portrait.raycastTarget = false;
-        portrait.sprite = Resources.Load<Sprite>($"Images/Cards/{card.id}");
-        if (portrait.sprite == null)
-        {
-            string tierSprite = card.tier switch
-            {
-                1 => "common",
-                2 => "rare",
-                3 => "super-rare",
-                _ => null
-            };
-            if (tierSprite != null)
-            {
-                portrait.sprite = Resources.Load<Sprite>($"Images/Cards/{tierSprite}");
-            }
-        }
+        portrait.sprite = LoadSupportCardPortrait(card);
         if (portrait.sprite == null)
         {
             Debug.LogWarning($"Missing image for support card {card.id}.", this);
         }
+        RightClickValuePopup.BindSupportCard(button.gameObject, card, portrait.sprite);
 
         button.interactable = card.copy_level < 5;
         if (CanUpgrade(card))
@@ -320,6 +382,35 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
         }
 
         button.onClick.AddListener(() => ShowCardUpgradePopup(card));
+    }
+
+    private static Sprite LoadCharacterPortrait(string characterId)
+    {
+        return Resources.Load<Sprite>($"Images/Characters/{characterId}");
+    }
+
+    private static Sprite LoadSupportCardPortrait(SupportCardData card)
+    {
+        Sprite sprite = Resources.Load<Sprite>($"Images/Cards/{card.id}");
+        if (sprite != null)
+        {
+            return sprite;
+        }
+
+        string tierSprite = card.tier switch
+        {
+            1 => "common",
+            2 => "rare",
+            3 => "super-rare",
+            _ => null
+        };
+        return tierSprite == null ? null : Resources.Load<Sprite>($"Images/Cards/{tierSprite}");
+    }
+
+    private void SetPopupPortrait(Sprite sprite)
+    {
+        popupPortrait.sprite = sprite;
+        popupPortrait.gameObject.SetActive(sprite != null);
     }
 
     private void ShowUpgradePopup(OwnedCharacterData character)
@@ -336,12 +427,22 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
         string characterName = string.IsNullOrWhiteSpace(character.character?.name)
             ? character.character_id
             : character.character.name;
+        SetPopupPortrait(LoadCharacterPortrait(character.character_id));
+        if (popupPortrait.sprite == null)
+        {
+            Debug.LogWarning($"Missing portrait for character {character.character_id}.", this);
+        }
         int cost = UpgradeCost(character.tier);
+        int remainingShards = character.shards - cost;
+        string remainingShardsText = remainingShards < 0
+        ? $"<color=#C62828>{remainingShards}</color>"
+        : remainingShards.ToString();
         popupTitle.text = "Upgrade Character";
         popupDetails.text = $"{characterName}\n{CharacterData.FormatStars(character.tier)}"
             + $" -> {CharacterData.FormatStars(character.tier + 1)}"
-            + $"\nShards: {character.shards} / {cost}";
+        + $"\nShards: {character.shards} -> {remainingShardsText}";
         traitChangesRoot.gameObject.SetActive(true);
+        cardChangesRoot.gameObject.SetActive(false);
         PopulateTraitChanges(character);
         popupStatus.text = string.Empty;
         popupStatus.color = new Color(0.12f, 0.12f, 0.12f, 1f);
@@ -361,11 +462,23 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
         cardUpgradeTarget = card;
         shredTarget = ShredTarget.None;
         upgradePending = false;
+        int upgradeCount = GetCardUpgradeCount(card);
+        int targetCopyLevel = GetCardPreviewTargetLevel(card);
+        string multipleSummary = upgradeCount > 0
+            ? $"Multiples: {card.multiples} (use {upgradeCount}, keep {card.multiples - upgradeCount})"
+            : "Multiples: 0 (need 1 to upgrade)";
+        SetPopupPortrait(LoadSupportCardPortrait(card));
+        if (popupPortrait.sprite == null)
+        {
+            Debug.LogWarning($"Missing image for support card {card.id}.", this);
+        }
         popupTitle.text = "Upgrade Support Card";
         popupDetails.text = $"{card.CharacterName}\n{card.title}\n{card.CopyLevelDisplay}"
-            + $" -> {SupportCardData.FormatCopyLevel(card.copy_level + 1)}"
-            + $"\nMultiples: {card.multiples} / 1";
+            + $" -> {SupportCardData.FormatCopyLevel(targetCopyLevel)}"
+            + $"\n{multipleSummary}";
         traitChangesRoot.gameObject.SetActive(false);
+        cardChangesRoot.gameObject.SetActive(true);
+        PopulateCardStatChanges(card);
         popupStatus.text = string.Empty;
         popupStatus.color = new Color(0.12f, 0.12f, 0.12f, 1f);
         UpdateUpgradeButton();
@@ -398,7 +511,9 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
         upgradeTarget = null;
         cardUpgradeTarget = null;
         upgradePending = false;
+        SetPopupPortrait(null);
         traitChangesRoot.gameObject.SetActive(false);
+        cardChangesRoot.gameObject.SetActive(false);
         popupStatus.text = string.Empty;
         popupStatus.color = new Color(0.12f, 0.12f, 0.12f, 1f);
 
@@ -564,7 +679,7 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
     private void UpgradeSupportCard()
     {
         if (upgradePending || cardUpgradeTarget == null
-            || cardUpgradeTarget.copy_level >= 5 || cardUpgradeTarget.multiples < 1)
+            || GetCardUpgradeCount(cardUpgradeTarget) < 1)
         {
             return;
         }
@@ -688,18 +803,20 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
             popupUpgradeButton.interactable = canUpgrade;
             popupUpgradeLabel.text = upgradePending
                 ? "Upgrading..."
-                : canUpgrade ? $"Upgrade ({cost})" : $"Need {cost} shards";
+                : canUpgrade ? $"Upgrade ({cost})" : "Upgrade";
             return;
         }
 
         if (cardUpgradeTarget != null)
         {
-            bool canUpgrade = cardUpgradeTarget.copy_level < 5
-                && cardUpgradeTarget.multiples >= 1 && !upgradePending;
+            int upgradeCount = GetCardUpgradeCount(cardUpgradeTarget);
+            bool canUpgrade = upgradeCount > 0 && !upgradePending;
             popupUpgradeButton.interactable = canUpgrade;
             popupUpgradeLabel.text = upgradePending
                 ? "Upgrading..."
-                : canUpgrade ? "Upgrade (1 multiple)" : "Need 1 multiple";
+                : canUpgrade
+                    ? $"Upgrade ({upgradeCount})"
+                    : "Upgrade";
             return;
         }
 
@@ -752,7 +869,20 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
 
     private static bool CanUpgrade(SupportCardData card)
     {
-        return card.copy_level < 5 && card.multiples >= 1;
+        return GetCardUpgradeCount(card) > 0;
+    }
+
+    private static int GetCardUpgradeCount(SupportCardData card)
+    {
+        return card.copy_level < 5 && card.multiples > 0
+            ? Mathf.Min(card.multiples, 5 - card.copy_level)
+            : 0;
+    }
+
+    private static int GetCardPreviewTargetLevel(SupportCardData card)
+    {
+        int upgradeCount = GetCardUpgradeCount(card);
+        return Mathf.Min(5, card.copy_level + (upgradeCount > 0 ? upgradeCount : 1));
     }
 
     private void OpenCharactersTab()
@@ -823,7 +953,7 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
         {
             if (card == null || string.IsNullOrWhiteSpace(card.id)
                 || card.tier < 1 || card.tier > 3 || card.copy_level < 1 || card.copy_level > 5
-                || card.multiples < 0)
+                || card.multiples < 0 || !HasValidProgressions(card.data))
             {
                 Debug.LogError("Player support card response contains invalid upgrade data.", this);
                 continue;
@@ -908,6 +1038,45 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
         outline.effectColor = new Color(1f, 0.72f, 0.12f, 1f);
         outline.effectDistance = new Vector2(5f, -5f);
         outline.useGraphicAlpha = false;
+    }
+
+    private static void SetButtonColors(
+        Button button, Color normal, Color highlighted, Color pressed, Color disabled)
+    {
+        ColorBlock colors = button.colors;
+        colors.normalColor = normal;
+        colors.highlightedColor = highlighted;
+        colors.pressedColor = pressed;
+        colors.selectedColor = highlighted;
+        colors.disabledColor = disabled;
+        button.colors = colors;
+    }
+
+    private static void SetGreenButtonColors(Button button)
+    {
+        SetButtonColors(button,
+            new Color(0.62f, 0.86f, 0.64f, 1f),
+            new Color(0.72f, 0.92f, 0.72f, 1f),
+            new Color(0.51f, 0.76f, 0.53f, 1f),
+            DisabledConfirmColor);
+    }
+
+    private static void SetButtonSprite(Button button, Sprite sprite)
+    {
+        if (sprite == null)
+        {
+            return;
+        }
+
+        Image image = button.GetComponent<Image>();
+        if (image == null)
+        {
+            Debug.LogError("Cannot set the login button sprite because the button image is missing.", button);
+            return;
+        }
+
+        image.sprite = sprite;
+        image.type = Image.Type.Sliced;
     }
 
     private static int TraitValue(Traits traits, int index)

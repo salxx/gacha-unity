@@ -178,6 +178,11 @@ public class CharacterData
 public class CharacterCatalogData
 {
     public Traits base_traits;
+    public Traits growth;
+    public string main_trait;
+    public PositionAffinity affinity;
+    public GearData gear;
+    public string[] purchasable_skills = Array.Empty<string>();
 }
 
 [Serializable]
@@ -251,6 +256,7 @@ public class SupportCardData
     public int multiples;
     public int bond = 20; // 0 to 100%
     public string[] skills = Array.Empty<string>();
+    public SupportCardStatData data;
 
     public string CharacterId => !string.IsNullOrWhiteSpace(character_id) ? character_id : characterId;
     public string CharacterName => !string.IsNullOrWhiteSpace(character_name) ? character_name : CharacterId;
@@ -267,6 +273,18 @@ public class SupportCardData
 
         return new string('\u25CF', copyLevel) + new string('\u25CB', 5 - copyLevel);
     }
+}
+
+[Serializable]
+public class SupportCardStatData
+{
+    public string facility;
+    public int facility_boost = 1;
+    public int[] skill_point_bonus = Array.Empty<int>();
+    public int[] facility_priority = Array.Empty<int>();
+    public int[] rainbow_bonus = Array.Empty<int>();
+    public int[] training_bonus = Array.Empty<int>();
+    public int[] recovery_bonus = Array.Empty<int>();
 }
 
 [Serializable]
@@ -436,11 +454,19 @@ public class TrainingResponse
 public class GachaRewardData
 {
     public string facility;
+    public int facility_boost = 1;
+    public int[] skill_point_bonus = Array.Empty<int>();
+    public int[] facility_priority = Array.Empty<int>();
+    public int[] rainbow_bonus = Array.Empty<int>();
+    public int[] training_bonus = Array.Empty<int>();
+    public int[] recovery_bonus = Array.Empty<int>();
     public Traits base_traits;
     public Traits growth;
+    public string main_trait;
     public PositionAffinity affinity;
     public GearData gear;
     public string[] skills;
+    public string[] purchasable_skills = Array.Empty<string>();
 }
 
 [Serializable]
@@ -449,6 +475,7 @@ public class GachaReward
     public string id;
     public string characterId;
     public string character_id;
+    public string character_name;
     public string name;
     public string title;
     public int tier;
@@ -478,9 +505,21 @@ public class GachaReward
     {
         id = id,
         characterId = !string.IsNullOrWhiteSpace(character_id) ? character_id : characterId,
+        character_name = character_name,
         title = title,
         tier = Tier,
         facility = !string.IsNullOrEmpty(facility) ? facility : (data?.facility ?? "power"),
+        facility_boost = this.data?.facility_boost ?? 1,
+        data = this.data == null ? null : new SupportCardStatData
+        {
+            facility = this.data.facility,
+            facility_boost = this.data.facility_boost,
+            skill_point_bonus = this.data.skill_point_bonus,
+            facility_priority = this.data.facility_priority,
+            rainbow_bonus = this.data.rainbow_bonus,
+            training_bonus = this.data.training_bonus,
+            recovery_bonus = this.data.recovery_bonus
+        },
         skills = data?.skills ?? Array.Empty<string>()
     };
 

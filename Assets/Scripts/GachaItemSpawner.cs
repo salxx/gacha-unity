@@ -586,7 +586,7 @@ public class GachaItemSpawner : Singleton<GachaItemSpawner>
         return item;
     }
 
-    private static void SetSupportCardRewardImage(GameObject item, GachaReward reward)
+    private void SetSupportCardRewardImage(GameObject item, GachaReward reward)
     {
         Sprite cardSprite = Resources.Load<Sprite>($"Images/Cards/{reward.id}");
         if (cardSprite == null)
@@ -610,6 +610,7 @@ public class GachaItemSpawner : Singleton<GachaItemSpawner>
         }
 
         image.sprite = cardSprite;
+        RightClickValuePopup.BindReward(canvas.gameObject, reward, cardSprite, pullCanvas);
         foreach (Image overlay in canvas.GetComponentsInChildren<Image>(true))
         {
             if (overlay != image)
@@ -619,7 +620,7 @@ public class GachaItemSpawner : Singleton<GachaItemSpawner>
         }
     }
 
-    private static void SetCharacterRewardImage(GameObject item, GachaReward reward)
+    private void SetCharacterRewardImage(GameObject item, GachaReward reward)
     {
         Canvas canvas = item.GetComponentInChildren<Canvas>(true);
         if (canvas == null)
@@ -645,6 +646,7 @@ public class GachaItemSpawner : Singleton<GachaItemSpawner>
 
         image.sprite = characterSprite;
         image.preserveAspect = true;
+        RightClickValuePopup.BindReward(canvas.gameObject, reward, characterSprite, pullCanvas);
     }
 
     private void ShowRewardInfo(GachaReward reward)

@@ -14,6 +14,15 @@ public class LoginScript : MonoBehaviour
     private GameClient gameClient;
     private bool isLoggingIn;
 
+    public Sprite LoginButtonSprite
+    {
+        get
+        {
+            Image buttonImage = loginButton == null ? null : loginButton.targetGraphic as Image;
+            return buttonImage == null ? null : buttonImage.sprite;
+        }
+    }
+
     private void Awake()
     {
         SetCanvasActive(loginCanvas, true);

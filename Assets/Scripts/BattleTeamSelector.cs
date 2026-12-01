@@ -12,6 +12,7 @@ public sealed class BattleTeamSelector : MonoBehaviour
     private static readonly string[] Grades = { "F", "E", "D", "C", "B", "A", "S" };
     private static readonly Color PanelColor = new Color(0.97f, 0.97f, 0.97f, 1f);
     private static readonly Color ButtonColor = new Color(0.88f, 0.88f, 0.88f, 1f);
+    private static readonly Color DisabledConfirmColor = new Color(0.70f, 0.78f, 0.70f, 0.9f);
 
     private readonly string[] selectedIds = new string[8];
     private readonly Button[] slotButtons = new Button[8];
@@ -23,6 +24,7 @@ public sealed class BattleTeamSelector : MonoBehaviour
         new Dictionary<string, int>(StringComparer.Ordinal);
     private readonly List<FinishedTraineeData> sortedTrainees = new List<FinishedTraineeData>();
     private GameClient client;
+    private Sprite buttonSprite;
     private RectTransform candidateContent;
     private GameObject candidatePopup;
     private TMP_Text candidateTitle;
@@ -36,7 +38,7 @@ public sealed class BattleTeamSelector : MonoBehaviour
     private bool ready;
     private bool saving;
 
-    public static BattleTeamSelector Create(Transform parent, GameClient gameClient)
+    public static BattleTeamSelector Create(Transform parent, GameClient gameClient, Sprite buttonSprite)
     {
         GameObject root = new GameObject("BattleTeamSelector", typeof(RectTransform), typeof(CanvasRenderer),
             typeof(Image), typeof(BattleTeamSelector));
@@ -44,6 +46,7 @@ public sealed class BattleTeamSelector : MonoBehaviour
         root.transform.SetParent(parent, false);
         BattleTeamSelector selector = root.GetComponent<BattleTeamSelector>();
         selector.client = gameClient;
+        selector.buttonSprite = buttonSprite;
         selector.BuildUi();
         root.SetActive(false);
         return selector;
@@ -379,13 +382,19 @@ public sealed class BattleTeamSelector : MonoBehaviour
         candidateScroll.verticalNormalizedPosition = 1f;
     }
 
+    private void CloseCandidatePopup()
+    {
+        candidatePopup.SetActive(false);
+        Refresh();
+    }
+
     private void BuildUi()
     {
         RectTransform root = (RectTransform)transform;
         Stretch(root, Vector2.zero, Vector2.one);
         GetComponent<Image>().raycastTarget = false;
         GetComponent<Image>().color = Color.clear;
-        Image background = MakeImage(transform, "Background", new Color(0f, 0f, 0f, 0.35f),
+        Image background = MakeImage(transform, "Background", new Color(0f, 0f, 0f, 0.7f),
             Vector2.zero, Vector2.one);
         backgroundButton = background.gameObject.AddComponent<Button>();
         backgroundButton.targetGraphic = background;
@@ -423,13 +432,21 @@ public sealed class BattleTeamSelector : MonoBehaviour
         statusText = MakeText(panel.transform, new Vector2(0.02f, 0.09f), new Vector2(0.98f, 0.16f), 20);
         statusText.alignment = TextAlignmentOptions.MidlineLeft;
         startButton = MakeActionButton(panel.transform, "Start battle", new Vector2(0.79f, 0.02f), new Vector2(0.98f, 0.08f));
+        SetButtonSprite(startButton, buttonSprite);
+        SetGreenButtonColors(startButton);
         startButton.onClick.AddListener(SaveAndStart);
 
         Image popupBackground = MakeImage(transform, "CharacterSelectorBackground",
-            new Color(0f, 0f, 0f, 0.35f), Vector2.zero, Vector2.one);
+            new Color(0f, 0f, 0f, 0.7f), Vector2.zero, Vector2.one);
         candidatePopup = popupBackground.gameObject;
+        Button popupBackgroundButton = popupBackground.gameObject.AddComponent<Button>();
+        popupBackgroundButton.targetGraphic = popupBackground;
+        popupBackgroundButton.transition = Selectable.Transition.None;
+        popupBackgroundButton.navigation = new Navigation { mode = Navigation.Mode.None };
+        popupBackgroundButton.onClick.AddListener(CloseCandidatePopup);
         Image popupPanel = MakeImage(candidatePopup.transform, "CharacterSelector", PanelColor,
             new Vector2(0.23f, 0.13f), new Vector2(0.77f, 0.87f));
+        AddClickShield(popupPanel);
         candidateTitle = MakeText(popupPanel.transform, new Vector2(0.04f, 0.89f), new Vector2(0.96f, 0.98f), 27);
         candidateTitle.alignment = TextAlignmentOptions.Center;
         TMP_Text subtitle = MakeText(popupPanel.transform, new Vector2(0.04f, 0.83f), new Vector2(0.96f, 0.89f), 19);
@@ -458,15 +475,19 @@ public sealed class BattleTeamSelector : MonoBehaviour
         scroll.scrollSensitivity = 35f;
         scroll.movementType = ScrollRect.MovementType.Clamped;
 
-        clearButton = MakeActionButton(popupPanel.transform, "Clear slot", new Vector2(0.04f, 0.04f), new Vector2(0.34f, 0.13f));
+        clearButton = MakeActionButton(popupPanel.transform, "Clear slot",
+            new Vector2(0.35f, 0.04f), new Vector2(0.65f, 0.13f));
+        SetButtonSprite(clearButton, buttonSprite);
         clearButton.onClick.AddListener(() =>
         {
             selectedIds[selectedSlot] = null;
             candidatePopup.SetActive(false);
             Refresh();
         });
-        Button closePopup = MakeActionButton(popupPanel.transform, "Cancel", new Vector2(0.66f, 0.04f), new Vector2(0.96f, 0.13f));
-        closePopup.onClick.AddListener(() => { candidatePopup.SetActive(false); Refresh(); });
+        Button closePopup = MakeActionButton(popupPanel.transform, "Close",
+            new Vector2(0.91f, 0.91f), new Vector2(0.98f, 0.99f));
+        closePopup.GetComponentInChildren<TMP_Text>().text = "X";
+        closePopup.onClick.AddListener(CloseCandidatePopup);
         candidatePopup.SetActive(false);
     }
 
@@ -519,6 +540,43 @@ public sealed class BattleTeamSelector : MonoBehaviour
         label.text = title;
         label.alignment = TextAlignmentOptions.Center;
         return button;
+    }
+
+    private static void AddClickShield(Image panel)
+    {
+        Button shield = panel.gameObject.AddComponent<Button>();
+        shield.targetGraphic = panel;
+        shield.transition = Selectable.Transition.None;
+        shield.navigation = new Navigation { mode = Navigation.Mode.None };
+    }
+
+    private static void SetButtonSprite(Button button, Sprite sprite)
+    {
+        if (sprite == null)
+        {
+            return;
+        }
+
+        Image image = button.GetComponent<Image>();
+        if (image == null)
+        {
+            Debug.LogError("Cannot set the login button sprite because the button image is missing.", button);
+            return;
+        }
+
+        image.sprite = sprite;
+        image.type = Image.Type.Sliced;
+    }
+
+    private static void SetGreenButtonColors(Button button)
+    {
+        ColorBlock colors = button.colors;
+        colors.normalColor = new Color(0.62f, 0.86f, 0.64f, 1f);
+        colors.highlightedColor = new Color(0.72f, 0.92f, 0.72f, 1f);
+        colors.pressedColor = new Color(0.51f, 0.76f, 0.53f, 1f);
+        colors.selectedColor = colors.highlightedColor;
+        colors.disabledColor = DisabledConfirmColor;
+        button.colors = colors;
     }
 
     private static TMP_Text MakeText(Transform parent, Vector2 min, Vector2 max, float fontSize)

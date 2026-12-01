@@ -94,6 +94,8 @@ public class CardGridItem : MonoBehaviour
                 button.image.sprite = cardSprite;
             }
         }
+        RightClickValuePopup.BindSupportCard(
+            button.gameObject, card, button.image != null ? button.image.sprite : null);
 
         Image facilityImage = null;
         foreach (Image image in button.GetComponentsInChildren<Image>(true))

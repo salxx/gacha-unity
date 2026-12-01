@@ -149,6 +149,7 @@ public class BoosterPackController : MonoBehaviour
                 Sprite cardSprite = GetCardSprite(displayedTier, reward);
                 cardImages[i].sprite = cardSprite;
                 cardImages[i].preserveAspect = true;
+                RightClickValuePopup.BindReward(cardTransforms[i].gameObject, reward, cardSprite);
                 Vector3 localPosition = cardTransforms[i].localPosition;
                 cardTransforms[i].localPosition = new Vector3(localPosition.x, -10f, localPosition.z);
                 cardTransforms[i].localScale = Vector3.one;
@@ -295,15 +296,18 @@ public class BoosterPackController : MonoBehaviour
             {
                 // R -> SR
                 cardImages[cardIndex].sprite = GetCardSprite(Tiers.SuperRare, reward);
+                RightClickValuePopup.UpdateImage(cardTransforms[cardIndex].gameObject, cardImages[cardIndex].sprite);
                 yield return new WaitForSeconds(0.25f);
 
                 // SR -> SSR
                 cardImages[cardIndex].sprite = GetCardSprite(Tiers.SSR, reward);
+                RightClickValuePopup.UpdateImage(cardTransforms[cardIndex].gameObject, cardImages[cardIndex].sprite);
                 yield return new WaitForSeconds(0.25f);
             }
             else
             {
                 cardImages[cardIndex].sprite = GetCardSprite(targetTier, reward);
+                RightClickValuePopup.UpdateImage(cardTransforms[cardIndex].gameObject, cardImages[cardIndex].sprite);
                 yield return new WaitForSeconds(0.25f);
             }
 
@@ -373,6 +377,7 @@ public class BoosterPackController : MonoBehaviour
                 if (cachedRewards != null && i < cachedRewards.Length)
                 {
                     cardImages[i].sprite = GetCardSprite(cachedRewards[i].Tier, cachedRewards[i]);
+                    RightClickValuePopup.UpdateImage(cardTransforms[i].gameObject, cardImages[i].sprite);
                 }
                 cardTransforms[i].SetParent(boosterRoot.parent, false);
                 cardTransforms[i].gameObject.SetActive(true);
@@ -407,6 +412,7 @@ public class BoosterPackController : MonoBehaviour
                 if (cachedRewards != null && i < cachedRewards.Length)
                 {
                     cardImages[i].sprite = GetCardSprite(cachedRewards[i].Tier, cachedRewards[i]);
+                    RightClickValuePopup.UpdateImage(cardTransforms[i].gameObject, cardImages[i].sprite);
                 }
 
                 cardTransforms[i].SetParent(boosterRoot.parent, false);
