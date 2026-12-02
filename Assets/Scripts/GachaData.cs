@@ -240,6 +240,72 @@ public class BattleTeamResponse
 }
 
 [Serializable]
+public class BattleRunStartResponseData
+{
+    public bool success;
+    public string run_id;
+    public int next_battle_number;
+    public long started_at_epoch_ms;
+    public long travel_duration_seconds;
+    public long next_battle_available_at_epoch_ms;
+    public long server_time_epoch_ms;
+    public long total_reward_tokens;
+    public string[] party_character_ids;
+    public PlayerStats stats;
+}
+
+[Serializable]
+public class BattleRunStatusResponseData
+{
+    public bool success;
+    public bool active;
+    public bool run_over;
+    public string run_id;
+    public string team_id;
+    public int next_battle_number;
+    public long started_at_epoch_ms;
+    public long travel_duration_seconds;
+    public long next_battle_available_at_epoch_ms;
+    public long server_time_epoch_ms;
+    public long total_reward_tokens;
+    public string[] party_character_ids;
+    public PlayerStats stats;
+}
+
+[Serializable]
+public class BattleRunResponseData
+{
+    public bool success;
+    public string run_id;
+    public int battle_number;
+    public int reward_tokens;
+    public int next_battle_number;
+    public bool run_over;
+    public long started_at_epoch_ms;
+    public long travel_duration_seconds;
+    public long next_battle_available_at_epoch_ms;
+    public long server_time_epoch_ms;
+    public long total_reward_tokens;
+    public string[] party_character_ids;
+    public BattleRunBattleData battle;
+    public PlayerStats stats;
+}
+
+[Serializable]
+public class BattleRunAbandonResponseData
+{
+    public bool success;
+    public string message;
+}
+
+[Serializable]
+public class BattleRunBattleData
+{
+    public bool success;
+    public string winner;
+}
+
+[Serializable]
 public class SupportCardData
 {
     public string id;

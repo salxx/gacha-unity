@@ -30,11 +30,29 @@ public class GameClient : Singleton<GameClient>
     private Sprite loginButtonSprite;
     private Button characterSelectorBackgroundButton;
     private Button upgradeButton;
+    private TMP_Text battleButtonText;
+    private string defaultBattleButtonText;
     private CharacterUpgradeWindow characterUpgradeWindow;
+    private BattleRunMap battleRunMap;
     private string selectedCharacterId;
     private int characterSelectionGeneration;
     private int cardSelectionGeneration;
     private bool isLoadingBattle;
+    private bool isStartingBattleRun;
+    private bool isAbandoningBattleRun;
+    private bool isCheckingBattleRunStatus;
+    private bool openBattleUiAfterStatus;
+    private bool isBattleRunActive;
+    private string activeBattleRunId;
+    private int activeBattleNumber;
+    private int battleRunNextBattleNumber;
+    private string pendingBattleRunResponseJson;
+    private string[] battleRunCharacterIds = Array.Empty<string>();
+    private long battleRunNextBattleAvailableAtEpochMs;
+    private long battleRunTravelDurationSeconds;
+    private long battleRunServerTimeEpochMs;
+    private float battleRunRealtimeAtSync;
+    private long battleRunTotalRewardTokens;
     private BattleTeamSelector battleTeamSelector;
     private DailyLoginPopup dailyLoginPopup;
 
@@ -45,6 +63,10 @@ public class GameClient : Singleton<GameClient>
     public bool IsLoggedIn => CurrentPlayer != null;
     public bool CanAffordPack => IsLoggedIn && CurrentPlayer.Tokens >= PackCost;
     public string SelectedBattleTeamId { get; private set; }
+    public bool IsBattleRunActive => isBattleRunActive;
+    public string ActiveBattleRunId => activeBattleRunId;
+    public int ActiveBattleNumber => activeBattleNumber;
+    public string PendingBattleRunResponseJson => pendingBattleRunResponseJson;
 
     public event Action OnLoginSuccess;
     public event Action OnPullStarted;
@@ -67,6 +89,7 @@ public class GameClient : Singleton<GameClient>
             loginButtonSprite = loginScript == null ? null : loginScript.LoginButtonSprite;
             characterUpgradeWindow =
                 CharacterUpgradeWindow.Create(mainCanvas.transform, this, loginButtonSprite);
+            battleRunMap = BattleRunMap.Create(mainCanvas.transform, this, loginButtonSprite);
         }
         if (trainingButton != null)
         {
@@ -75,6 +98,8 @@ public class GameClient : Singleton<GameClient>
         }
         if (battleButton != null)
         {
+            battleButtonText = battleButton.GetComponentInChildren<TMP_Text>(true);
+            defaultBattleButtonText = battleButtonText == null ? null : battleButtonText.text;
             CreateUpgradeButton();
             battleButton.onClick.AddListener(OnBattleButtonClicked);
             battleButton.gameObject.SetActive(false);
@@ -140,6 +165,18 @@ public class GameClient : Singleton<GameClient>
             }
 
             CurrentPlayer = new PlayerData(response.player_id ?? normalizedPlayerId, response.stats);
+            isCheckingBattleRunStatus = false;
+            openBattleUiAfterStatus = false;
+            isBattleRunActive = false;
+            activeBattleRunId = null;
+            activeBattleNumber = 0;
+            battleRunNextBattleNumber = 0;
+            pendingBattleRunResponseJson = null;
+            SetBattleButtonLabel(false);
+            if (battleRunMap != null)
+            {
+                battleRunMap.gameObject.SetActive(false);
+            }
             TrainingTexts = Array.Empty<string>();
             if (trainingButton != null)
             {
@@ -169,6 +206,7 @@ public class GameClient : Singleton<GameClient>
                 dailyLoginPopup = DailyLoginPopup.Create(mainCanvas.transform, this);
             }
             dailyLoginPopup.Open();
+            RefreshBattleRunStatus(false);
         }, error => onError?.Invoke(error)));
     }
 
@@ -504,11 +542,137 @@ public class GameClient : Singleton<GameClient>
             ShowStatus("Cannot open battle selection without the home canvas.");
             return;
         }
+        RefreshBattleRunStatus(true);
+    }
+
+    private void OpenBattleTeamSelection()
+    {
         if (battleTeamSelector == null)
         {
             battleTeamSelector = BattleTeamSelector.Create(mainCanvas.transform, this, loginButtonSprite);
         }
         battleTeamSelector.Open();
+    }
+
+    private void OpenBattleRunMap()
+    {
+        if (battleRunMap == null)
+        {
+            battleRunMap = BattleRunMap.Create(mainCanvas.transform, this, loginButtonSprite);
+        }
+        battleRunMap.Open(
+            activeBattleRunId,
+            SelectedBattleTeamId,
+            battleRunNextBattleNumber,
+            battleRunCharacterIds,
+            battleRunTravelDurationSeconds,
+            battleRunNextBattleAvailableAtEpochMs,
+            EstimateBattleRunServerTimeEpochMs(),
+            battleRunTotalRewardTokens);
+    }
+
+    private long EstimateBattleRunServerTimeEpochMs()
+    {
+        return battleRunServerTimeEpochMs
+            + (long)((Time.realtimeSinceStartup - battleRunRealtimeAtSync) * 1000f);
+    }
+
+    private void RefreshBattleRunStatus(bool openWhenReady)
+    {
+        if (isCheckingBattleRunStatus)
+        {
+            openBattleUiAfterStatus |= openWhenReady;
+            return;
+        }
+
+        isCheckingBattleRunStatus = true;
+        openBattleUiAfterStatus = openWhenReady;
+        string playerId = CurrentPlayer.playerId;
+        string query = "/battle-run?player_id=" + UnityWebRequest.EscapeURL(playerId);
+        StartCoroutine(Get(query, json =>
+        {
+            BattleRunStatusResponseData response = JsonUtility.FromJson<BattleRunStatusResponseData>(json);
+            if (response == null || !response.success || response.stats == null
+                || response.server_time_epoch_ms <= 0
+                || (response.active && (response.run_over || string.IsNullOrWhiteSpace(response.run_id)
+                    || string.IsNullOrWhiteSpace(response.team_id) || response.next_battle_number < 1
+                    || response.started_at_epoch_ms <= 0 || response.travel_duration_seconds < 1
+                    || response.next_battle_available_at_epoch_ms <= 0
+                    || response.party_character_ids == null || response.party_character_ids.Length < 3)))
+            {
+                throw new FormatException("response did not contain a valid expedition status");
+            }
+            if (!IsLoggedIn || CurrentPlayer.playerId != playerId)
+            {
+                isCheckingBattleRunStatus = false;
+                openBattleUiAfterStatus = false;
+                return;
+            }
+
+            isCheckingBattleRunStatus = false;
+            bool shouldOpen = openBattleUiAfterStatus;
+            openBattleUiAfterStatus = false;
+            CurrentPlayer.stats = response.stats;
+            if (response.active)
+            {
+                isBattleRunActive = true;
+                activeBattleRunId = response.run_id;
+                SelectedBattleTeamId = response.team_id;
+                battleRunNextBattleNumber = response.next_battle_number;
+                battleRunTravelDurationSeconds = response.travel_duration_seconds;
+                battleRunNextBattleAvailableAtEpochMs = response.next_battle_available_at_epoch_ms;
+                battleRunServerTimeEpochMs = response.server_time_epoch_ms;
+                battleRunRealtimeAtSync = Time.realtimeSinceStartup;
+                battleRunTotalRewardTokens = response.total_reward_tokens;
+                battleRunCharacterIds = response.party_character_ids;
+            }
+            else
+            {
+                isBattleRunActive = false;
+                activeBattleRunId = null;
+                SelectedBattleTeamId = null;
+                activeBattleNumber = 0;
+                pendingBattleRunResponseJson = null;
+                battleRunCharacterIds = Array.Empty<string>();
+            }
+            SetBattleButtonLabel(isBattleRunActive);
+            ShowStatus();
+
+            if (shouldOpen)
+            {
+                if (isBattleRunActive)
+                {
+                    OpenBattleRunMap();
+                }
+                else
+                {
+                    OpenBattleTeamSelection();
+                }
+            }
+        }, error =>
+        {
+            isCheckingBattleRunStatus = false;
+            bool requestedOpen = openBattleUiAfterStatus;
+            openBattleUiAfterStatus = false;
+            if (requestedOpen)
+            {
+                ShowStatus("Could not check expedition status: " + error);
+            }
+            else
+            {
+                Debug.LogWarning("Could not check expedition status: " + error, this);
+            }
+        }));
+    }
+
+    private void SetBattleButtonLabel(bool hasActiveRun)
+    {
+        if (battleButtonText == null)
+        {
+            return;
+        }
+        battleButtonText.text = hasActiveRun ? "Continue expedition"
+            : string.IsNullOrWhiteSpace(defaultBattleButtonText) ? "Battle" : defaultBattleButtonText;
     }
 
     public void StartBattleWithTeam(string teamId)
@@ -520,8 +684,233 @@ public class GameClient : Singleton<GameClient>
         }
 
         SelectedBattleTeamId = teamId;
+        isBattleRunActive = false;
+        activeBattleRunId = null;
+        activeBattleNumber = 0;
+        pendingBattleRunResponseJson = null;
+        SetBattleButtonLabel(false);
+        OpenBattleScene();
+    }
+
+    public void StartBattleRun(string teamId, Action onSuccess, Action<string> onError)
+    {
+        if (!IsLoggedIn || isStartingBattleRun || isLoadingBattle || isBattleRunActive
+            || string.IsNullOrWhiteSpace(teamId) || mainCanvas == null)
+        {
+            onError?.Invoke("A battle team and home canvas are required to start an expedition.");
+            return;
+        }
+
+        isStartingBattleRun = true;
+        string query = "/battle-run/start?player_id="
+            + UnityWebRequest.EscapeURL(CurrentPlayer.playerId)
+            + "&team_id=" + UnityWebRequest.EscapeURL(teamId);
+        StartCoroutine(PostWithResponse(query, "{}", json =>
+        {
+            BattleRunStartResponseData response = JsonUtility.FromJson<BattleRunStartResponseData>(json);
+            if (response == null || !response.success || string.IsNullOrWhiteSpace(response.run_id)
+                || response.next_battle_number < 1 || response.stats == null
+                || response.started_at_epoch_ms <= 0 || response.travel_duration_seconds < 1
+                || response.next_battle_available_at_epoch_ms <= 0 || response.server_time_epoch_ms <= 0
+                || response.party_character_ids == null || response.party_character_ids.Length < 3)
+            {
+                throw new FormatException("response did not contain a valid battle run");
+            }
+
+            isStartingBattleRun = false;
+            isBattleRunActive = true;
+            activeBattleRunId = response.run_id;
+            activeBattleNumber = 0;
+            battleRunNextBattleNumber = response.next_battle_number;
+            pendingBattleRunResponseJson = null;
+            battleRunTravelDurationSeconds = response.travel_duration_seconds;
+            battleRunNextBattleAvailableAtEpochMs = response.next_battle_available_at_epoch_ms;
+            battleRunServerTimeEpochMs = response.server_time_epoch_ms;
+            battleRunRealtimeAtSync = Time.realtimeSinceStartup;
+            battleRunTotalRewardTokens = response.total_reward_tokens;
+            battleRunCharacterIds = response.party_character_ids;
+            SelectedBattleTeamId = teamId;
+            CurrentPlayer.stats = response.stats;
+            if (battleRunMap == null)
+            {
+                battleRunMap = BattleRunMap.Create(mainCanvas.transform, this, loginButtonSprite);
+            }
+            SetBattleButtonLabel(true);
+            battleRunMap.Open(
+                response.run_id,
+                teamId,
+                response.next_battle_number,
+                response.party_character_ids,
+                response.travel_duration_seconds,
+                response.next_battle_available_at_epoch_ms,
+                EstimateBattleRunServerTimeEpochMs(),
+                response.total_reward_tokens);
+            ShowStatus();
+            onSuccess?.Invoke();
+        }, error =>
+        {
+            isStartingBattleRun = false;
+            onError?.Invoke(error);
+        }));
+    }
+
+    public void StartBattleRunBattle(string runId, string teamId, int battleNumber)
+    {
+        if (!IsLoggedIn || !isBattleRunActive || isLoadingBattle
+            || string.IsNullOrWhiteSpace(runId) || runId != activeBattleRunId
+            || string.IsNullOrWhiteSpace(teamId) || battleNumber < 1
+            || battleNumber != battleRunNextBattleNumber)
+        {
+            battleRunMap?.BattleStartFailed("The selected battle run is no longer active.");
+            return;
+        }
+
         isLoadingBattle = true;
-        battleButton.interactable = false;
+        string query = "/battle-run/battle?player_id="
+            + UnityWebRequest.EscapeURL(CurrentPlayer.playerId)
+            + "&run_id=" + UnityWebRequest.EscapeURL(runId)
+            + "&battle_number=" + battleNumber;
+        StartCoroutine(PostWithResponse(query, "{}", json =>
+        {
+            BattleRunResponseData response = JsonUtility.FromJson<BattleRunResponseData>(json);
+            if (response == null || !response.success || response.run_id != runId
+                || response.battle_number != battleNumber || response.battle == null
+                || !response.battle.success || string.IsNullOrWhiteSpace(response.battle.winner)
+                || response.stats == null
+                || response.started_at_epoch_ms <= 0 || response.travel_duration_seconds < 1
+                || response.server_time_epoch_ms <= 0 || response.party_character_ids == null
+                || response.party_character_ids.Length < 3
+                || (response.battle.winner == "character"
+                    && (response.run_over || response.reward_tokens <= 0
+                        || battleNumber == int.MaxValue
+                        || response.next_battle_number != battleNumber + 1))
+                || (response.battle.winner == "enemy"
+                    && (!response.run_over || response.reward_tokens != 0
+                        || response.next_battle_number != 0))
+                || (response.battle.winner != "character" && response.battle.winner != "enemy"))
+            {
+                throw new FormatException("response did not contain a valid battle replay");
+            }
+
+            activeBattleNumber = battleNumber;
+            battleRunNextBattleNumber = response.next_battle_number;
+            pendingBattleRunResponseJson = json;
+            battleRunTravelDurationSeconds = response.travel_duration_seconds;
+            battleRunNextBattleAvailableAtEpochMs = response.next_battle_available_at_epoch_ms;
+            battleRunServerTimeEpochMs = response.server_time_epoch_ms;
+            battleRunRealtimeAtSync = Time.realtimeSinceStartup;
+            battleRunTotalRewardTokens = response.total_reward_tokens;
+            battleRunCharacterIds = response.party_character_ids;
+            SelectedBattleTeamId = teamId;
+            CurrentPlayer.stats = response.stats;
+            OpenBattleScene();
+        }, error =>
+        {
+            isLoadingBattle = false;
+            battleRunMap?.BattleStartFailed(error);
+            ShowStatus("Could not start battle: " + error);
+        }));
+    }
+
+    public void AbandonBattleRun(string runId, Action onSuccess, Action<string> onError)
+    {
+        if (!IsLoggedIn || !isBattleRunActive || isLoadingBattle || isStartingBattleRun
+            || isAbandoningBattleRun || string.IsNullOrWhiteSpace(runId)
+            || runId != activeBattleRunId)
+        {
+            onError?.Invoke("The expedition is no longer available to abandon.");
+            return;
+        }
+
+        isAbandoningBattleRun = true;
+        string playerId = CurrentPlayer.playerId;
+        string query = "/battle-run/abandon?player_id="
+            + UnityWebRequest.EscapeURL(playerId)
+            + "&run_id=" + UnityWebRequest.EscapeURL(runId);
+        StartCoroutine(PostWithResponse(query, "{}", json =>
+        {
+            BattleRunAbandonResponseData response =
+                JsonUtility.FromJson<BattleRunAbandonResponseData>(json);
+            if (response == null || !response.success)
+            {
+                throw new FormatException("response did not confirm expedition abandonment");
+            }
+            if (!IsLoggedIn || CurrentPlayer.playerId != playerId || activeBattleRunId != runId)
+            {
+                isAbandoningBattleRun = false;
+                return;
+            }
+
+            isAbandoningBattleRun = false;
+            isBattleRunActive = false;
+            activeBattleRunId = null;
+            activeBattleNumber = 0;
+            battleRunNextBattleNumber = 0;
+            battleRunNextBattleAvailableAtEpochMs = 0;
+            battleRunCharacterIds = Array.Empty<string>();
+            pendingBattleRunResponseJson = null;
+            SelectedBattleTeamId = null;
+            SetBattleButtonLabel(false);
+            ShowStatus("Expedition abandoned. Your earned rewards are retained.");
+            onSuccess?.Invoke();
+        }, error =>
+        {
+            isAbandoningBattleRun = false;
+            if (IsLoggedIn && CurrentPlayer.playerId == playerId)
+            {
+                onError?.Invoke(error);
+            }
+        }));
+    }
+
+    public void CompleteBattleRunBattle(
+        string runId, int battleNumber, int rewardTokens, int followingBattleNumber,
+        bool runOver, PlayerStats stats)
+    {
+        if (!isBattleRunActive || runId != activeBattleRunId || battleNumber != activeBattleNumber
+            || stats == null || battleRunMap == null)
+        {
+            Debug.LogError("Cannot apply a result for an inactive or mismatched battle run.");
+            return;
+        }
+
+        CurrentPlayer.stats = stats;
+        battleRunNextBattleNumber = followingBattleNumber;
+        activeBattleNumber = 0;
+        pendingBattleRunResponseJson = null;
+        ShowStatus();
+        battleRunMap.ApplyBattleResult(
+            battleNumber,
+            rewardTokens,
+            followingBattleNumber,
+            runOver,
+            battleRunTotalRewardTokens,
+            battleRunNextBattleAvailableAtEpochMs,
+            EstimateBattleRunServerTimeEpochMs());
+        if (runOver)
+        {
+            isBattleRunActive = false;
+            activeBattleRunId = null;
+            SelectedBattleTeamId = null;
+            SetBattleButtonLabel(false);
+        }
+    }
+
+    public void HideBattleRunMap()
+    {
+        if (battleRunMap != null)
+        {
+            battleRunMap.gameObject.SetActive(false);
+        }
+    }
+
+    private void OpenBattleScene()
+    {
+        isLoadingBattle = true;
+        if (battleButton != null)
+        {
+            battleButton.interactable = false;
+        }
         mainCanvas.gameObject.SetActive(false);
         Scene battleScene = SceneManager.GetSceneByName(BattleSceneName);
         if (battleScene.isLoaded)
@@ -531,6 +920,10 @@ public class GameClient : Singleton<GameClient>
             {
                 RestoreHomeAfterBattle();
                 ShowStatus($"Failed to activate {BattleSceneName}.");
+                if (isBattleRunActive)
+                {
+                    battleRunMap?.BattleStartFailed($"Failed to activate {BattleSceneName}.");
+                }
             }
             return;
         }
@@ -545,6 +938,10 @@ public class GameClient : Singleton<GameClient>
         {
             RestoreHomeAfterBattle();
             ShowStatus($"Failed to load {BattleSceneName}.");
+            if (isBattleRunActive)
+            {
+                battleRunMap?.BattleStartFailed($"Failed to load {BattleSceneName}.");
+            }
             yield break;
         }
 
@@ -555,6 +952,10 @@ public class GameClient : Singleton<GameClient>
         {
             RestoreHomeAfterBattle();
             ShowStatus($"Failed to activate {BattleSceneName}.");
+            if (isBattleRunActive)
+            {
+                battleRunMap?.BattleStartFailed($"Failed to activate {BattleSceneName}.");
+            }
             yield break;
         }
 
@@ -596,8 +997,19 @@ public class GameClient : Singleton<GameClient>
     {
         isLoadingBattle = false;
         mainCanvas.gameObject.SetActive(true);
-        battleButton.interactable = true;
-        SelectedBattleTeamId = null;
+        SetUpgradeButtonVisible(IsLoggedIn);
+        if (battleButton != null)
+        {
+            battleButton.interactable = true;
+        }
+        if (!isBattleRunActive)
+        {
+            SelectedBattleTeamId = null;
+        }
+        else
+        {
+            battleRunMap?.BattleSceneRestored();
+        }
     }
 
     public void UnloadTrainingScene(Action onCompleted = null)
@@ -610,6 +1022,7 @@ public class GameClient : Singleton<GameClient>
                 op.completed += _ =>
                 {
                     mainCanvas.gameObject.SetActive(true);
+                    SetUpgradeButtonVisible(IsLoggedIn);
                     onCompleted?.Invoke();
                 };
                 return;
@@ -617,6 +1030,7 @@ public class GameClient : Singleton<GameClient>
         }
 
         mainCanvas.gameObject.SetActive(true);
+        SetUpgradeButtonVisible(IsLoggedIn);
         UpdateTrainingButtonLabel();
         onCompleted?.Invoke();
     }

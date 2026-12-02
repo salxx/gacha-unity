@@ -348,8 +348,18 @@ public sealed class BattleTeamSelector : MonoBehaviour
                 Refresh();
                 return;
             }
-            gameObject.SetActive(false);
-            client.StartBattleWithTeam(team.team_id);
+            client.StartBattleRun(team.team_id, () =>
+            {
+                if (!IsCurrent(requestGeneration, playerId)) return;
+                saving = false;
+                gameObject.SetActive(false);
+            }, error =>
+            {
+                if (!IsCurrent(requestGeneration, playerId)) return;
+                saving = false;
+                SetStatus("Could not start expedition: " + error);
+                Refresh();
+            });
         }, error =>
         {
             if (!IsCurrent(requestGeneration, playerId)) return;
@@ -431,7 +441,7 @@ public sealed class BattleTeamSelector : MonoBehaviour
 
         statusText = MakeText(panel.transform, new Vector2(0.02f, 0.09f), new Vector2(0.98f, 0.16f), 20);
         statusText.alignment = TextAlignmentOptions.MidlineLeft;
-        startButton = MakeActionButton(panel.transform, "Start battle", new Vector2(0.79f, 0.02f), new Vector2(0.98f, 0.08f));
+        startButton = MakeActionButton(panel.transform, "Start expedition", new Vector2(0.79f, 0.02f), new Vector2(0.98f, 0.08f));
         SetButtonSprite(startButton, buttonSprite);
         SetGreenButtonColors(startButton);
         startButton.onClick.AddListener(SaveAndStart);
