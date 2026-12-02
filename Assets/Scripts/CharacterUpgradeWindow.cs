@@ -15,6 +15,8 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
     private static readonly Color PanelColor = new Color(0.97f, 0.97f, 0.97f, 1f);
     private static readonly Color ButtonColor = new Color(0.88f, 0.88f, 0.88f, 1f);
     private static readonly Color DisabledConfirmColor = new Color(0.70f, 0.78f, 0.70f, 0.9f);
+    private const float FacilityIconWidth = 0.17f;
+    private const float FacilityIconHeight = 0.25f;
 
     private readonly List<OwnedCharacterData> characters = new List<OwnedCharacterData>();
     private readonly List<SupportCardData> supportCards = new List<SupportCardData>();
@@ -28,6 +30,7 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
     private TMP_Text popupTitle;
     private GameObject popupRoot;
     private Image popupPortrait;
+    private Image popupFacilityIcon;
     private TMP_Text popupDetails;
     private TMP_Text popupStatus;
     private TMP_Text popupUpgradeLabel;
@@ -181,6 +184,11 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
             new Vector2(0.04f, 0.20f), new Vector2(0.40f, 0.83f));
         popupPortrait.preserveAspect = true;
         popupPortrait.raycastTarget = false;
+        popupFacilityIcon = MakeImage(popupPortrait.transform, "FacilityIcon", Color.white,
+            new Vector2(0.83f, 0.72f), new Vector2(1f, 0.97f));
+        popupFacilityIcon.preserveAspect = true;
+        popupFacilityIcon.raycastTarget = false;
+        popupFacilityIcon.gameObject.SetActive(false);
         popupTitle = MakeText(panel.transform, "Title", new Vector2(0.43f, 0.84f),
             new Vector2(0.96f, 0.98f), 30f);
         popupTitle.text = "Upgrade Character";
@@ -281,6 +289,8 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
             {
                 AddSupportCardTile(card);
             }
+            Canvas.ForceUpdateCanvases();
+            PositionCardFacilityIcons();
             return;
         }
 
@@ -373,6 +383,28 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
         {
             Debug.LogWarning($"Missing image for support card {card.id}.", this);
         }
+
+        string facility = string.IsNullOrWhiteSpace(card.facility)
+            ? card.data?.facility
+            : card.facility;
+        if (!string.IsNullOrWhiteSpace(facility))
+        {
+            Sprite facilitySprite =
+                Resources.Load<Sprite>($"Images/Symbols/{facility.Trim().ToLowerInvariant()}");
+            if (facilitySprite == null)
+            {
+                Debug.LogWarning($"Missing facility icon for {facility}.", this);
+            }
+            else
+            {
+                Image facilityIcon = MakeImage(portrait.transform, "FacilityIcon", Color.white,
+                    new Vector2(0.83f, 0.72f), new Vector2(1f, 0.97f));
+                facilityIcon.sprite = facilitySprite;
+                facilityIcon.preserveAspect = true;
+                facilityIcon.raycastTarget = false;
+            }
+        }
+
         RightClickValuePopup.BindSupportCard(button.gameObject, card, portrait.sprite);
 
         button.interactable = card.copy_level < 5;
@@ -382,6 +414,30 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
         }
 
         button.onClick.AddListener(() => ShowCardUpgradePopup(card));
+    }
+
+    private void PositionCardFacilityIcons()
+    {
+        foreach (Image facilityIcon in gridContent.GetComponentsInChildren<Image>(true))
+        {
+            if (facilityIcon.gameObject.name != "FacilityIcon")
+            {
+                continue;
+            }
+
+            Image portrait = facilityIcon.transform.parent.GetComponent<Image>();
+            if (portrait == null || portrait.sprite == null)
+            {
+                continue;
+            }
+
+            Rect portraitRect = portrait.rectTransform.rect;
+            Vector2 iconSize = new Vector2(
+                portraitRect.width * FacilityIconWidth,
+                portraitRect.height * FacilityIconHeight);
+            CardGridItem.PositionOverlayAtImageTopRight(
+                portrait, facilityIcon.rectTransform, iconSize);
+        }
     }
 
     private static Sprite LoadCharacterPortrait(string characterId)
@@ -411,6 +467,44 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
     {
         popupPortrait.sprite = sprite;
         popupPortrait.gameObject.SetActive(sprite != null);
+        popupFacilityIcon.gameObject.SetActive(false);
+    }
+
+    private void SetPopupFacilityIcon(string facility)
+    {
+        if (string.IsNullOrWhiteSpace(facility))
+        {
+            return;
+        }
+
+        Sprite sprite = Resources.Load<Sprite>(
+            $"Images/Symbols/{facility.Trim().ToLowerInvariant()}");
+        if (sprite == null)
+        {
+            Debug.LogWarning($"Missing facility icon for {facility}.", this);
+            return;
+        }
+
+        popupFacilityIcon.sprite = sprite;
+        popupFacilityIcon.gameObject.SetActive(true);
+    }
+
+    private void PositionPopupFacilityIcon()
+    {
+        if (!popupFacilityIcon.gameObject.activeSelf || popupPortrait.sprite == null)
+        {
+            return;
+        }
+
+        Canvas.ForceUpdateCanvases();
+        Rect portraitRect = popupPortrait.rectTransform.rect;
+        float iconSize = Mathf.Min(
+            portraitRect.width * FacilityIconWidth,
+            portraitRect.height * FacilityIconHeight);
+        CardGridItem.PositionOverlayAtImageTopRight(
+            popupPortrait,
+            popupFacilityIcon.rectTransform,
+            new Vector2(iconSize, iconSize));
     }
 
     private void ShowUpgradePopup(OwnedCharacterData character)
@@ -449,6 +543,7 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
         UpdateUpgradeButton();
         popupRoot.SetActive(true);
         popupRoot.transform.SetAsLastSibling();
+        PositionPopupFacilityIcon();
     }
 
     private void ShowCardUpgradePopup(SupportCardData card)
@@ -468,6 +563,9 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
             ? $"Multiples: {card.multiples} (use {upgradeCount}, keep {card.multiples - upgradeCount})"
             : "Multiples: 0 (need 1 to upgrade)";
         SetPopupPortrait(LoadSupportCardPortrait(card));
+        SetPopupFacilityIcon(string.IsNullOrWhiteSpace(card.facility)
+            ? card.data?.facility
+            : card.facility);
         if (popupPortrait.sprite == null)
         {
             Debug.LogWarning($"Missing image for support card {card.id}.", this);
@@ -484,6 +582,7 @@ public sealed class CharacterUpgradeWindow : MonoBehaviour
         UpdateUpgradeButton();
         popupRoot.SetActive(true);
         popupRoot.transform.SetAsLastSibling();
+        PositionPopupFacilityIcon();
     }
 
     private void ConfirmUpgrade()

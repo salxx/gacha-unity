@@ -58,8 +58,10 @@ public sealed class BattleSceneController : MonoBehaviour
     private RectTransform replayProgressFillRect;
     private TMP_Text resultText;
     private bool skipToFinalSecondsRequested;
-    private bool battleReplayComplete;
+    private bool hasSkippedToFinalSeconds;
+    private bool skipRemainingCombatRequested;
     private bool battleResultShown;
+    private bool charactersTeleportedForResultClick;
     private bool isFinishingBattle;
     private string battleWinner;
     private float combatReplayDuration;
@@ -78,6 +80,7 @@ public sealed class BattleSceneController : MonoBehaviour
         new HashSet<string>();
     private readonly StringBuilder logBuilder = new StringBuilder();
     private BattleRunResponseEnvelope currentBattleRunResponse;
+    private Button resultClickButton;
 
     private void Awake()
     {
@@ -101,6 +104,7 @@ public sealed class BattleSceneController : MonoBehaviour
         RectTransform canvasRect = (RectTransform)logText.canvas.rootCanvas.transform;
         CreateReplayProgress(canvasRect);
         CreateResultText(canvasRect);
+        CreateResultClickButton(canvasRect);
     }
 
     private void CreateReplayProgress(RectTransform canvasRect)
@@ -158,6 +162,28 @@ public sealed class BattleSceneController : MonoBehaviour
         resultText.gameObject.SetActive(false);
     }
 
+    private void CreateResultClickButton(RectTransform canvasRect)
+    {
+        GameObject clickObject = new GameObject(
+            "ResultClickArea", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+        clickObject.layer = logText.gameObject.layer;
+        RectTransform clickRect = (RectTransform)clickObject.transform;
+        clickRect.SetParent(canvasRect, false);
+        clickRect.anchorMin = Vector2.zero;
+        clickRect.anchorMax = Vector2.one;
+        clickRect.offsetMin = Vector2.zero;
+        clickRect.offsetMax = Vector2.zero;
+        Image clickImage = clickObject.GetComponent<Image>();
+        clickImage.color = new Color(0f, 0f, 0f, 0f);
+        clickImage.raycastTarget = true;
+        resultClickButton = clickObject.AddComponent<Button>();
+        resultClickButton.targetGraphic = clickImage;
+        resultClickButton.transition = Selectable.Transition.None;
+        resultClickButton.navigation = new Navigation { mode = Navigation.Mode.None };
+        resultClickButton.onClick.AddListener(HandleResultScreenClick);
+        clickObject.SetActive(false);
+    }
+
     private void UpdateReplayProgress(float currentTime, float duration)
     {
         float replayCurrentTime = Mathf.Clamp(currentTime, 0f, Mathf.Max(0f, duration));
@@ -184,12 +210,11 @@ public sealed class BattleSceneController : MonoBehaviour
             ? new Color(1f, 0.82f, 0.25f, 1f)
             : new Color(0.9f, 0.2f, 0.2f, 1f);
         resultText.gameObject.SetActive(true);
+        finishButton.gameObject.SetActive(false);
+        speedButton.gameObject.SetActive(false);
+        resultClickButton.gameObject.SetActive(true);
+        resultClickButton.transform.SetAsLastSibling();
         resultText.transform.SetAsLastSibling();
-        if (finishButtonText != null)
-        {
-            finishButtonText.text = "End";
-        }
-        finishButton.interactable = false;
     }
 
     private void OnEnable()
@@ -198,8 +223,10 @@ public sealed class BattleSceneController : MonoBehaviour
         isBattlePaused = false;
         isShowingGearIntro = false;
         skipToFinalSecondsRequested = false;
-        battleReplayComplete = false;
+        hasSkippedToFinalSeconds = false;
+        skipRemainingCombatRequested = false;
         battleResultShown = false;
+        charactersTeleportedForResultClick = false;
         isFinishingBattle = false;
         battleWinner = null;
         combatReplayDuration = 0f;
@@ -211,6 +238,7 @@ public sealed class BattleSceneController : MonoBehaviour
         {
             finishButtonText.text = "Skip";
         }
+        resultClickButton.gameObject.SetActive(false);
         resultText.gameObject.SetActive(false);
         speedButton.gameObject.SetActive(true);
         speedButton.onClick.AddListener(TogglePlaybackSpeed);
@@ -868,15 +896,23 @@ public sealed class BattleSceneController : MonoBehaviour
         }
         combatReplayDuration = replayEndTime;
         replayDuration = combatReplayDuration;
-        if (battleWinner == "character")
-        {
-            replayDuration += VictoryDelay + EnemyDisappearDuration
-                + VictoryCheerDuration + VictoryExitDuration;
-        }
         UpdateReplayProgress(0f, replayDuration);
 
         for (int actionIndex = 0; actionIndex < actions.Count; actionIndex++)
         {
+            if (skipRemainingCombatRequested)
+            {
+                skipRemainingCombatRequested = false;
+                if (!ApplyRemainingActions(actions, actionIndex))
+                {
+                    yield break;
+                }
+                previousTime = replayEndTime;
+                UpdateCooldowns(previousTime);
+                UpdateReplayProgress(previousTime, replayDuration);
+                break;
+            }
+
             if (skipToFinalSecondsRequested)
             {
                 skipToFinalSecondsRequested = false;
@@ -899,6 +935,19 @@ public sealed class BattleSceneController : MonoBehaviour
             while (previousTime < actionTime)
             {
                 yield return null;
+                if (skipRemainingCombatRequested)
+                {
+                    skipRemainingCombatRequested = false;
+                    if (!ApplyRemainingActions(actions, actionIndex))
+                    {
+                        yield break;
+                    }
+                    previousTime = replayEndTime;
+                    UpdateCooldowns(previousTime);
+                    UpdateReplayProgress(previousTime, replayDuration);
+                    actionIndex = actions.Count;
+                    break;
+                }
                 if (skipToFinalSecondsRequested)
                 {
                     skipToFinalSecondsRequested = false;
@@ -930,6 +979,10 @@ public sealed class BattleSceneController : MonoBehaviour
             {
                 continue;
             }
+            if (actionIndex >= actions.Count)
+            {
+                break;
+            }
 
             if (!combatantsById.TryGetValue(action.target_id, out BattleCombatant target)
                 || !uiByCombatantId.TryGetValue(action.target_id, out CombatantUi targetUi))
@@ -945,6 +998,18 @@ public sealed class BattleSceneController : MonoBehaviour
                 && combatantsWithGearIntro.Add(action.attacker_id))
             {
                 yield return ShowGearTriggerIntro(gearAttackerUi.image);
+                if (skipRemainingCombatRequested)
+                {
+                    skipRemainingCombatRequested = false;
+                    if (!ApplyRemainingActions(actions, actionIndex))
+                    {
+                        yield break;
+                    }
+                    previousTime = replayEndTime;
+                    UpdateCooldowns(previousTime);
+                    UpdateReplayProgress(previousTime, replayDuration);
+                    break;
+                }
             }
 
             if (combatantsById.TryGetValue(action.attacker_id, out BattleCombatant attacker)
@@ -1061,6 +1126,18 @@ public sealed class BattleSceneController : MonoBehaviour
                 return false;
             }
             nextActionIndex++;
+        }
+        return true;
+    }
+
+    private bool ApplyRemainingActions(List<BattleAction> actions, int startIndex)
+    {
+        for (int actionIndex = startIndex; actionIndex < actions.Count; actionIndex++)
+        {
+            if (!ApplySkippedAction(actions[actionIndex]))
+            {
+                return false;
+            }
         }
         return true;
     }
@@ -1366,8 +1443,6 @@ public sealed class BattleSceneController : MonoBehaviour
     {
         ShowBattleResult("Victory");
         yield return new WaitForSeconds(VictoryDelay);
-        float presentationTime = combatReplayDuration + VictoryDelay;
-        UpdateReplayProgress(presentationTime, replayDuration);
 
         RectTransform canvasRect = (RectTransform)logText.canvas.rootCanvas.transform;
         List<RectTransform> enemies = new List<RectTransform>();
@@ -1403,10 +1478,8 @@ public sealed class BattleSceneController : MonoBehaviour
             {
                 enemies[i].localScale = Vector3.Lerp(enemyScales[i], Vector3.zero, progress);
             }
-            UpdateReplayProgress(presentationTime + elapsed, replayDuration);
             yield return null;
         }
-        presentationTime += EnemyDisappearDuration;
 
         for (int i = 0; i < enemies.Count; i++)
         {
@@ -1432,10 +1505,8 @@ public sealed class BattleSceneController : MonoBehaviour
                 survivingCharacters[i].localPosition = characterStartPositions[i]
                     + Vector3.up * (jumpCycle * characterJumpHeights[i]);
             }
-            UpdateReplayProgress(presentationTime + elapsed, replayDuration);
             yield return null;
         }
-        presentationTime += VictoryCheerDuration;
 
         List<Vector3> exitTargets = new List<Vector3>();
         for (int i = 0; i < survivingCharacters.Count; i++)
@@ -1456,7 +1527,6 @@ public sealed class BattleSceneController : MonoBehaviour
                 survivingCharacters[i].localPosition =
                     Vector3.Lerp(exitStartPositions[i], exitTargets[i], progress);
             }
-            UpdateReplayProgress(presentationTime + elapsed, replayDuration);
             yield return null;
         }
 
@@ -1464,7 +1534,6 @@ public sealed class BattleSceneController : MonoBehaviour
         {
             survivingCharacters[i].localPosition = exitTargets[i];
         }
-        UpdateReplayProgress(replayDuration, replayDuration);
     }
 
     private static Vector3 GetOffscreenRightPosition(
@@ -1628,40 +1697,73 @@ public sealed class BattleSceneController : MonoBehaviour
 
     private void FinishBattle()
     {
-        if (isFinishingBattle)
+        if (isFinishingBattle || battleResultShown)
         {
             return;
         }
 
-        if (battleReplayComplete)
-        {
-            ReturnFromBattle();
-            return;
-        }
         if (string.IsNullOrEmpty(battleWinner) || skipToFinalSecondsRequested
+            || skipRemainingCombatRequested
             || !finishButton.interactable)
         {
             return;
         }
 
-        finishButton.interactable = false;
-        skipToFinalSecondsRequested = true;
+        if (!hasSkippedToFinalSeconds)
+        {
+            hasSkippedToFinalSeconds = true;
+            skipToFinalSecondsRequested = true;
+            if (finishButtonText != null)
+            {
+                finishButtonText.text = "End";
+            }
+        }
+        else
+        {
+            skipRemainingCombatRequested = true;
+            finishButton.interactable = false;
+        }
         isBattlePaused = false;
         ApplyPlaybackTimeScale();
     }
 
     private void CompleteBattlePlayback()
     {
-        battleReplayComplete = true;
         skipToFinalSecondsRequested = false;
-        finishButton.gameObject.SetActive(true);
-        finishButton.interactable = true;
-        if (finishButtonText != null)
-        {
-            finishButtonText.text = "End";
-        }
+        skipRemainingCombatRequested = false;
+        finishButton.gameObject.SetActive(false);
         speedButton.gameObject.SetActive(false);
         UpdateReplayProgress(replayDuration, replayDuration);
+    }
+
+    private void HandleResultScreenClick()
+    {
+        if (!battleResultShown || isFinishingBattle)
+        {
+            return;
+        }
+
+        if (battleWinner == "character" && !charactersTeleportedForResultClick)
+        {
+            TeleportSurvivingCharactersOffscreen();
+            charactersTeleportedForResultClick = true;
+            return;
+        }
+        ReturnFromBattle();
+    }
+
+    private void TeleportSurvivingCharactersOffscreen()
+    {
+        RectTransform canvasRect = (RectTransform)logText.canvas.rootCanvas.transform;
+        foreach (KeyValuePair<string, CombatantUi> entry in uiByCombatantId)
+        {
+            if (combatantsById[entry.Key].side == "character"
+                && combatantsById[entry.Key].health > 0)
+            {
+                RectTransform characterRect = entry.Value.image.rectTransform;
+                characterRect.localPosition = GetOffscreenRightPosition(characterRect, canvasRect);
+            }
+        }
     }
 
     private void ReturnFromBattle()

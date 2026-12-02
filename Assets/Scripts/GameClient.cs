@@ -48,7 +48,9 @@ public class GameClient : Singleton<GameClient>
     private int battleRunNextBattleNumber;
     private string pendingBattleRunResponseJson;
     private string[] battleRunCharacterIds = Array.Empty<string>();
+    private long battleRunStartedAtEpochMs;
     private long battleRunNextBattleAvailableAtEpochMs;
+    private bool battleRunInitialTravelHasCarryover;
     private long battleRunTravelDurationSeconds;
     private long battleRunServerTimeEpochMs;
     private float battleRunRealtimeAtSync;
@@ -568,7 +570,10 @@ public class GameClient : Singleton<GameClient>
             battleRunTravelDurationSeconds,
             battleRunNextBattleAvailableAtEpochMs,
             EstimateBattleRunServerTimeEpochMs(),
-            battleRunTotalRewardTokens);
+            battleRunTotalRewardTokens,
+            battleRunStartedAtEpochMs,
+            battleRunInitialTravelHasCarryover,
+            false);
     }
 
     private long EstimateBattleRunServerTimeEpochMs()
@@ -620,7 +625,9 @@ public class GameClient : Singleton<GameClient>
                 SelectedBattleTeamId = response.team_id;
                 battleRunNextBattleNumber = response.next_battle_number;
                 battleRunTravelDurationSeconds = response.travel_duration_seconds;
+                battleRunStartedAtEpochMs = response.started_at_epoch_ms;
                 battleRunNextBattleAvailableAtEpochMs = response.next_battle_available_at_epoch_ms;
+                battleRunInitialTravelHasCarryover = response.initial_travel_has_carryover;
                 battleRunServerTimeEpochMs = response.server_time_epoch_ms;
                 battleRunRealtimeAtSync = Time.realtimeSinceStartup;
                 battleRunTotalRewardTokens = response.total_reward_tokens;
@@ -634,6 +641,7 @@ public class GameClient : Singleton<GameClient>
                 activeBattleNumber = 0;
                 pendingBattleRunResponseJson = null;
                 battleRunCharacterIds = Array.Empty<string>();
+                battleRunInitialTravelHasCarryover = false;
             }
             SetBattleButtonLabel(isBattleRunActive);
             ShowStatus();
@@ -724,7 +732,9 @@ public class GameClient : Singleton<GameClient>
             battleRunNextBattleNumber = response.next_battle_number;
             pendingBattleRunResponseJson = null;
             battleRunTravelDurationSeconds = response.travel_duration_seconds;
+            battleRunStartedAtEpochMs = response.started_at_epoch_ms;
             battleRunNextBattleAvailableAtEpochMs = response.next_battle_available_at_epoch_ms;
+            battleRunInitialTravelHasCarryover = response.initial_travel_has_carryover;
             battleRunServerTimeEpochMs = response.server_time_epoch_ms;
             battleRunRealtimeAtSync = Time.realtimeSinceStartup;
             battleRunTotalRewardTokens = response.total_reward_tokens;
@@ -744,7 +754,10 @@ public class GameClient : Singleton<GameClient>
                 response.travel_duration_seconds,
                 response.next_battle_available_at_epoch_ms,
                 EstimateBattleRunServerTimeEpochMs(),
-                response.total_reward_tokens);
+                response.total_reward_tokens,
+                response.started_at_epoch_ms,
+                response.initial_travel_has_carryover,
+                true);
             ShowStatus();
             onSuccess?.Invoke();
         }, error =>
@@ -796,6 +809,7 @@ public class GameClient : Singleton<GameClient>
             battleRunNextBattleNumber = response.next_battle_number;
             pendingBattleRunResponseJson = json;
             battleRunTravelDurationSeconds = response.travel_duration_seconds;
+            battleRunStartedAtEpochMs = response.started_at_epoch_ms;
             battleRunNextBattleAvailableAtEpochMs = response.next_battle_available_at_epoch_ms;
             battleRunServerTimeEpochMs = response.server_time_epoch_ms;
             battleRunRealtimeAtSync = Time.realtimeSinceStartup;
@@ -846,7 +860,9 @@ public class GameClient : Singleton<GameClient>
             activeBattleRunId = null;
             activeBattleNumber = 0;
             battleRunNextBattleNumber = 0;
+            battleRunStartedAtEpochMs = 0;
             battleRunNextBattleAvailableAtEpochMs = 0;
+            battleRunInitialTravelHasCarryover = false;
             battleRunCharacterIds = Array.Empty<string>();
             pendingBattleRunResponseJson = null;
             SelectedBattleTeamId = null;

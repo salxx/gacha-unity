@@ -33,6 +33,27 @@ public class CardGridItem : MonoBehaviour
         }
     }
 
+    public void PositionFacilityIcon()
+    {
+        if (itemButton == null || itemButton.image == null)
+        {
+            return;
+        }
+
+        foreach (Image image in itemButton.GetComponentsInChildren<Image>(true))
+        {
+            if (image == itemButton.image)
+            {
+                continue;
+            }
+
+            RectTransform facilityRect = image.rectTransform;
+            PositionOverlayAtImageTopRight(
+                itemButton.image, facilityRect, facilityRect.rect.size);
+            return;
+        }
+    }
+
     public static void SetCardDisplay(
         SupportCardData card, Button button, TMP_Text itemText, Component context)
     {
@@ -129,6 +150,13 @@ public class CardGridItem : MonoBehaviour
             }
         }
 
+        if (facilityImage != null && button.image.sprite != null)
+        {
+            RectTransform facilityRect = facilityImage.rectTransform;
+            PositionOverlayAtImageTopRight(
+                button.image, facilityRect, facilityRect.rect.size);
+        }
+
         itemText.rectTransform.anchorMin = new Vector2(0.04f, 0.16f);
         itemText.rectTransform.anchorMax = new Vector2(0.96f, 0.32f);
         itemText.rectTransform.offsetMin = Vector2.zero;
@@ -139,6 +167,51 @@ public class CardGridItem : MonoBehaviour
         itemText.fontSizeMax = 16f;
         itemText.text = $"{card.CharacterName}\n{card.title}";
         SetCopyLevelDisplay(card, button, context);
+    }
+
+    public static void PositionOverlayAtImageTopRight(
+        Image source, RectTransform overlay, Vector2 overlaySize)
+    {
+        if (source == null || source.sprite == null || overlay == null
+            || !(overlay.parent is RectTransform overlayParent))
+        {
+            return;
+        }
+
+        Rect imageRect = source.GetPixelAdjustedRect();
+        Rect spriteRect = source.sprite.rect;
+        Rect overlayParentRect = overlayParent.rect;
+        if (imageRect.width <= 0f || imageRect.height <= 0f
+            || spriteRect.width <= 0f || spriteRect.height <= 0f
+            || overlayParentRect.width <= 0f || overlayParentRect.height <= 0f)
+        {
+            return;
+        }
+
+        float drawnWidth = imageRect.width;
+        float drawnHeight = imageRect.height;
+        if (source.preserveAspect)
+        {
+            float scale = Mathf.Min(
+                imageRect.width / spriteRect.width,
+                imageRect.height / spriteRect.height);
+            drawnWidth = spriteRect.width * scale;
+            drawnHeight = spriteRect.height * scale;
+        }
+
+        Vector2 drawnTopRight = imageRect.center
+            + new Vector2(drawnWidth * 0.5f, drawnHeight * 0.5f);
+        Vector3 worldTopRight = source.rectTransform.TransformPoint(drawnTopRight);
+        Vector3 overlayParentPoint = overlayParent.InverseTransformPoint(worldTopRight);
+        Vector2 topRightAnchor = new Vector2(
+            (overlayParentPoint.x - overlayParentRect.xMin) / overlayParentRect.width,
+            (overlayParentPoint.y - overlayParentRect.yMin) / overlayParentRect.height);
+
+        overlay.anchorMin = topRightAnchor;
+        overlay.anchorMax = topRightAnchor;
+        overlay.pivot = new Vector2(1f, 1f);
+        overlay.sizeDelta = overlaySize;
+        overlay.anchoredPosition = Vector2.zero;
     }
 
     public static void ClearCopyLevelDisplay(Button button)

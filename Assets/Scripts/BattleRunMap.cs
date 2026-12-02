@@ -17,6 +17,8 @@ public sealed class BattleRunMap : MonoBehaviour
     private const float PartyPortraitSize = 34f;
     private const float PartyPortraitSpacing = 29f;
     private const float RewardTransferDuration = 1f;
+    private const float ExpeditionStartMessageDuration = 2f;
+    private const long ExpeditionStartMessageDurationMillis = 2000L;
 
     private static readonly Color PanelColor = new Color(0.07f, 0.1f, 0.15f, 1f);
     private static readonly Color ViewportColor = new Color(0.035f, 0.055f, 0.085f, 1f);
@@ -41,13 +43,16 @@ public sealed class BattleRunMap : MonoBehaviour
     private TMP_Text newRewardText;
     private TMP_Text totalRewardText;
     private TMP_Text rewardPopupHint;
+    private TMP_Text expeditionStartText;
     private Button closeButton;
     private Button currentBattleButton;
     private Button abandonButton;
     private TMP_Text abandonButtonLabel;
     private Button rewardPopupButton;
     private Button claimButton;
+    private Button continueButton;
     private TMP_Text claimButtonLabel;
+    private TMP_Text continueButtonLabel;
     private GameObject rewardPopupOverlay;
     private string runId;
     private string teamId;
@@ -56,11 +61,15 @@ public sealed class BattleRunMap : MonoBehaviour
     private int lastBattleNumber;
     private long totalRewardTokens;
     private long travelDurationSeconds;
+    private long startedAtEpochMs;
     private long nextBattleAvailableAtEpochMs;
     private long serverTimeAtSyncEpochMs;
     private float realtimeAtSync;
     private bool runOver;
     private bool isMoving;
+    private bool isOpeningExpedition;
+    private bool isShowingExpeditionStart;
+    private bool initialTravelHasCarryover;
     private bool isAbandoning;
     private bool rewardPopupIsDefeat;
     private bool isTransferringReward;
@@ -95,7 +104,8 @@ public sealed class BattleRunMap : MonoBehaviour
 
     public void Open(
         string newRunId, string newTeamId, int battleNumber, string[] partyCharacterIds,
-        long travelSeconds, long availableAtEpochMs, long serverTimeEpochMs, long totalRewards)
+        long travelSeconds, long availableAtEpochMs, long serverTimeEpochMs, long totalRewards,
+        long expeditionStartedAtEpochMs, bool hasInitialTravelCarryover, bool showStartSequence)
     {
         runId = newRunId;
         teamId = newTeamId;
@@ -104,10 +114,14 @@ public sealed class BattleRunMap : MonoBehaviour
         characterIds = partyCharacterIds ?? Array.Empty<string>();
         totalRewardTokens = totalRewards;
         travelDurationSeconds = travelSeconds;
+        startedAtEpochMs = expeditionStartedAtEpochMs;
         nextBattleAvailableAtEpochMs = availableAtEpochMs;
         SetServerClock(serverTimeEpochMs);
         runOver = false;
         isMoving = false;
+        isOpeningExpedition = battleNumber == 1 && availableAtEpochMs > serverTimeEpochMs;
+        isShowingExpeditionStart = showStartSequence && isOpeningExpedition;
+        initialTravelHasCarryover = battleNumber == 1 && hasInitialTravelCarryover;
         isAbandoning = false;
         if (rewardPopupOverlay != null)
         {
@@ -119,9 +133,16 @@ public sealed class BattleRunMap : MonoBehaviour
         gameObject.SetActive(true);
         transform.SetAsLastSibling();
         closeButton.interactable = true;
+        SetRouteScrollingEnabled(!isOpeningExpedition
+            || (initialTravelHasCarryover && !isShowingExpeditionStart));
+        expeditionStartText.gameObject.SetActive(false);
         BuildRoute();
         UpdateTotalRewardsText();
         UpdateAbandonButton();
+        if (isShowingExpeditionStart)
+        {
+            StartCoroutine(PlayExpeditionStartSequence());
+        }
     }
 
     public void ApplyBattleResult(
@@ -166,14 +187,19 @@ public sealed class BattleRunMap : MonoBehaviour
             return;
         }
 
+        bool available = IsNextBattleAvailable();
+        if (isOpeningExpedition && available)
+        {
+            isOpeningExpedition = false;
+            SetRouteScrollingEnabled(true);
+        }
         UpdatePartyProgress();
         if (currentBattleButton == null)
         {
             return;
         }
 
-        bool available = IsNextBattleAvailable();
-        bool canStartBattle = available && !isMoving;
+        bool canStartBattle = available && !isMoving && !isOpeningExpedition;
         currentBattleButton.interactable = canStartBattle;
         UpdateCurrentBattleButtonColor(canStartBattle);
         currentBattleLabel.text = canStartBattle ? "Battle" : string.Empty;
@@ -291,6 +317,7 @@ public sealed class BattleRunMap : MonoBehaviour
 
         Image viewportImage = MakeImage(panel.transform, "RouteViewport", ViewportColor,
             new Vector2(0.07f, 0.13f), new Vector2(0.93f, 0.82f));
+        viewportImage.raycastTarget = true;
         viewportImage.gameObject.AddComponent<RectMask2D>();
         routeViewport = viewportImage.rectTransform;
         routeScroll = viewportImage.gameObject.AddComponent<ScrollRect>();
@@ -308,6 +335,12 @@ public sealed class BattleRunMap : MonoBehaviour
         routeScroll.content = routeContent;
 
         BuildRewardPopup();
+        expeditionStartText = MakeText(transform, "ExpeditionStart",
+            new Vector2(0.08f, 0.4f), new Vector2(0.92f, 0.6f), 72f);
+        expeditionStartText.text = "Expedition Start";
+        expeditionStartText.fontStyle = FontStyles.Bold;
+        expeditionStartText.raycastTarget = false;
+        expeditionStartText.gameObject.SetActive(false);
     }
 
     private void BuildRewardPopup()
@@ -337,6 +370,12 @@ public sealed class BattleRunMap : MonoBehaviour
             CurrentNodeColor, out claimButtonLabel);
         claimButtonLabel.text = "Claim";
         claimButton.onClick.AddListener(ClaimRewards);
+        continueButton = MakeAnchoredButton(popup.transform, "Continue",
+            new Vector2(0.34f, 0.04f), new Vector2(0.66f, 0.2f),
+            CurrentNodeColor, out continueButtonLabel);
+        continueButtonLabel.text = "Continue";
+        continueButton.onClick.AddListener(CloseRewardPopup);
+        continueButton.gameObject.SetActive(false);
         rewardPopupOverlay.SetActive(false);
     }
 
@@ -350,6 +389,7 @@ public sealed class BattleRunMap : MonoBehaviour
         newRewardText.gameObject.SetActive(!defeat);
         isTransferringReward = false;
         claimButton.gameObject.SetActive(true);
+        continueButton.gameObject.SetActive(false);
         claimButtonLabel.text = "Claim";
         rewardPopupButton.interactable = false;
         if (defeat)
@@ -378,15 +418,16 @@ public sealed class BattleRunMap : MonoBehaviour
         claimButton.gameObject.SetActive(false);
         if (rewardPopupIsDefeat)
         {
-            CloseRewardPopup();
+            rewardPopupHint.text = "Continue to return home.";
+            continueButton.gameObject.SetActive(true);
             return;
         }
 
         totalRewardText.text = "Total rewards: " + rewardBeforeBattle + " tokens";
         if (newRewardTokens <= 0 || rewardBeforeBattle >= rewardAfterBattle)
         {
-            rewardPopupHint.text = "Click anywhere to continue.";
-            rewardPopupButton.interactable = true;
+            rewardPopupHint.text = "Continue to return to the map.";
+            continueButton.gameObject.SetActive(true);
             return;
         }
 
@@ -414,8 +455,8 @@ public sealed class BattleRunMap : MonoBehaviour
             isTransferringReward = false;
             newRewardText.text = "New rewards: +0 tokens";
             totalRewardText.text = "Total rewards: " + rewardAfterBattle + " tokens";
-            rewardPopupHint.text = "Click anywhere to continue.";
-            rewardPopupButton.interactable = true;
+            rewardPopupHint.text = "Continue to return to the map.";
+            continueButton.gameObject.SetActive(true);
         }
     }
 
@@ -482,7 +523,7 @@ public sealed class BattleRunMap : MonoBehaviour
         {
             UpdatePartyProgress();
         }
-        int focusWaypoint = runOver ? lastBattleNumber : nextBattleNumber;
+        int focusWaypoint = runOver ? lastBattleNumber : isOpeningExpedition ? 0 : nextBattleNumber;
         ScrollToWaypoint(Mathf.Clamp(focusWaypoint, 0, waypointPositions.Count - 1));
     }
 
@@ -570,7 +611,8 @@ public sealed class BattleRunMap : MonoBehaviour
 
     private void StartBattle(int battleNumber)
     {
-        if (isMoving || runOver || battleNumber != nextBattleNumber || !IsNextBattleAvailable())
+        if (isMoving || isOpeningExpedition || runOver
+            || battleNumber != nextBattleNumber || !IsNextBattleAvailable())
         {
             return;
         }
@@ -603,7 +645,7 @@ public sealed class BattleRunMap : MonoBehaviour
         Vector2 start = partyMarker.anchoredPosition;
         Vector2 end = waypointPositions[battleNumber] + Vector2.up * PartyMarkerOffset;
         float elapsed = 0f;
-        float duration = battleNumber == 1 ? 0.65f : 0f;
+        float duration = 0f;
         while (elapsed < duration)
         {
             elapsed += Time.unscaledDeltaTime;
@@ -617,19 +659,54 @@ public sealed class BattleRunMap : MonoBehaviour
 
     private void UpdatePartyProgress()
     {
-        if (isMoving || partyMarker == null || nextBattleNumber <= 1
-            || travelDurationSeconds < 1 || nextBattleNumber >= waypointPositions.Count)
+        if (isMoving || isShowingExpeditionStart || partyMarker == null
+            || nextBattleNumber < 1 || nextBattleNumber >= waypointPositions.Count)
         {
             return;
         }
 
-        double intervalMilliseconds = travelDurationSeconds * 1000d;
-        double travelStartedAtEpochMs = nextBattleAvailableAtEpochMs - intervalMilliseconds;
+        double travelStartedAtEpochMs;
+        double intervalMilliseconds;
+        if (nextBattleNumber == 1)
+        {
+            travelStartedAtEpochMs = startedAtEpochMs + ExpeditionStartMessageDurationMillis;
+            intervalMilliseconds = nextBattleAvailableAtEpochMs - travelStartedAtEpochMs;
+            if (intervalMilliseconds <= 0d)
+            {
+                float initialProgress = EstimatedServerTimeEpochMs() >= nextBattleAvailableAtEpochMs
+                    ? 1f
+                    : 0f;
+                partyMarker.anchoredPosition = Vector2.Lerp(
+                    waypointPositions[0] + Vector2.up * PartyMarkerOffset,
+                    waypointPositions[1] + Vector2.up * PartyMarkerOffset,
+                    initialProgress);
+                return;
+            }
+        }
+        else
+        {
+            intervalMilliseconds = travelDurationSeconds * 1000d;
+            travelStartedAtEpochMs = nextBattleAvailableAtEpochMs - intervalMilliseconds;
+        }
+
         float progress = Mathf.Clamp01((float)(
             (EstimatedServerTimeEpochMs() - travelStartedAtEpochMs) / intervalMilliseconds));
         Vector2 start = waypointPositions[nextBattleNumber - 1] + Vector2.up * PartyMarkerOffset;
         Vector2 end = waypointPositions[nextBattleNumber] + Vector2.up * PartyMarkerOffset;
         partyMarker.anchoredPosition = Vector2.Lerp(start, end, progress);
+    }
+
+    private IEnumerator PlayExpeditionStartSequence()
+    {
+        expeditionStartText.gameObject.SetActive(true);
+        expeditionStartText.transform.SetAsLastSibling();
+        yield return new WaitForSecondsRealtime(ExpeditionStartMessageDuration);
+        expeditionStartText.gameObject.SetActive(false);
+        isShowingExpeditionStart = false;
+        if (initialTravelHasCarryover)
+        {
+            SetRouteScrollingEnabled(true);
+        }
     }
 
     private void ScrollToWaypoint(int waypointIndex)
@@ -642,6 +719,12 @@ public sealed class BattleRunMap : MonoBehaviour
         }
         float targetOffset = waypointPositions[waypointIndex].y - routeViewport.rect.height * 0.42f;
         routeScroll.verticalNormalizedPosition = Mathf.Clamp01(targetOffset / scrollableHeight);
+    }
+
+    private void SetRouteScrollingEnabled(bool enabled)
+    {
+        routeScroll.StopMovement();
+        routeScroll.vertical = enabled;
     }
 
     private void UpdateInstruction()

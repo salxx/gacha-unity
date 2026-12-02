@@ -87,6 +87,16 @@ public class CardGridManager : MonoBehaviour
                     && !string.Equals(item.CharacterId, traineeCharacterId, StringComparison.Ordinal));
             }
         }
+
+        Canvas.ForceUpdateCanvases();
+        foreach (Transform child in contentPanel)
+        {
+            CardGridItem gridItem = child.GetComponent<CardGridItem>();
+            if (gridItem != null)
+            {
+                gridItem.PositionFacilityIcon();
+            }
+        }
     }
 
     private static int GetFacilitySortOrder(string facility)

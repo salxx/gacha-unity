@@ -206,6 +206,30 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         portrait.sprite = sprite;
         portrait.preserveAspect = true;
         portrait.raycastTarget = false;
+        Image cardFacilityIcon = null;
+        if (cardData?.Card != null)
+        {
+            string facility = string.IsNullOrWhiteSpace(cardData.Card.facility)
+                ? cardData.Card.data?.facility
+                : cardData.Card.facility;
+            if (!string.IsNullOrWhiteSpace(facility))
+            {
+                Sprite facilitySprite = Resources.Load<Sprite>(
+                    $"Images/Symbols/{facility.Trim().ToLowerInvariant()}");
+                if (facilitySprite == null)
+                {
+                    Debug.LogWarning($"Missing facility icon for {facility}.");
+                }
+                else
+                {
+                    cardFacilityIcon = MakeImage(portrait.transform, "FacilityIcon",
+                        Color.white, new Vector2(0.83f, 0.72f), new Vector2(1f, 0.97f));
+                    cardFacilityIcon.sprite = facilitySprite;
+                    cardFacilityIcon.preserveAspect = true;
+                    cardFacilityIcon.raycastTarget = false;
+                }
+            }
+        }
 
         if (characterData != null)
         {
@@ -234,6 +258,14 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         }
 
         activePopup.transform.SetAsLastSibling();
+        if (cardFacilityIcon != null)
+        {
+            Canvas.ForceUpdateCanvases();
+            Rect portraitRect = portrait.rectTransform.rect;
+            float iconSize = Mathf.Min(portraitRect.width * 0.17f, portraitRect.height * 0.25f);
+            CardGridItem.PositionOverlayAtImageTopRight(
+                portrait, cardFacilityIcon.rectTransform, new Vector2(iconSize, iconSize));
+        }
     }
 
     private static void BuildCharacterLayout(Transform panel, string name, CharacterPopupData character)

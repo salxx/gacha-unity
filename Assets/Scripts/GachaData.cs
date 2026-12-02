@@ -248,6 +248,7 @@ public class BattleRunStartResponseData
     public long started_at_epoch_ms;
     public long travel_duration_seconds;
     public long next_battle_available_at_epoch_ms;
+    public bool initial_travel_has_carryover;
     public long server_time_epoch_ms;
     public long total_reward_tokens;
     public string[] party_character_ids;
@@ -266,6 +267,7 @@ public class BattleRunStatusResponseData
     public long started_at_epoch_ms;
     public long travel_duration_seconds;
     public long next_battle_available_at_epoch_ms;
+    public bool initial_travel_has_carryover;
     public long server_time_epoch_ms;
     public long total_reward_tokens;
     public string[] party_character_ids;
