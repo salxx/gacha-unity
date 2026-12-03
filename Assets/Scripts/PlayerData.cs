@@ -21,6 +21,8 @@ public class PlayerStats
     public int tier1_dust;
     public int tier2_dust;
     public int tier3_dust;
+    public int travel_points = 4;
+    public long travel_points_next_at_epoch_ms;
     public int packs_opened;
     public int ssr_offset;
     public int sr_offset; // Backwards compatible alias

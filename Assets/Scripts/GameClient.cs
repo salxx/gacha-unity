@@ -40,6 +40,7 @@ public class GameClient : Singleton<GameClient>
     private bool isLoadingBattle;
     private bool isStartingBattleRun;
     private bool isAbandoningBattleRun;
+    private bool isFastTravelingBattleRun;
     private bool isCheckingBattleRunStatus;
     private bool openBattleUiAfterStatus;
     private bool isBattleRunActive;
@@ -57,6 +58,8 @@ public class GameClient : Singleton<GameClient>
     private long battleRunTotalRewardTokens;
     private BattleTeamSelector battleTeamSelector;
     private DailyLoginPopup dailyLoginPopup;
+    private SkillDefinitionData[] skillCatalogCache;
+    private TrainingEventSummaryData[] trainingEventCatalogCache;
 
     public PlayerData CurrentPlayer { get; private set; }
     public string BackendUrl => backendUrl;
@@ -573,7 +576,9 @@ public class GameClient : Singleton<GameClient>
             battleRunTotalRewardTokens,
             battleRunStartedAtEpochMs,
             battleRunInitialTravelHasCarryover,
-            false);
+            false,
+            CurrentPlayer.stats.travel_points,
+            CurrentPlayer.stats.travel_points_next_at_epoch_ms);
     }
 
     private long EstimateBattleRunServerTimeEpochMs()
@@ -757,7 +762,9 @@ public class GameClient : Singleton<GameClient>
                 response.total_reward_tokens,
                 response.started_at_epoch_ms,
                 response.initial_travel_has_carryover,
-                true);
+                true,
+                response.stats.travel_points,
+                response.stats.travel_points_next_at_epoch_ms);
             ShowStatus();
             onSuccess?.Invoke();
         }, error =>
@@ -794,7 +801,8 @@ public class GameClient : Singleton<GameClient>
                 || response.server_time_epoch_ms <= 0 || response.party_character_ids == null
                 || response.party_character_ids.Length < 3
                 || (response.battle.winner == "character"
-                    && (response.run_over || response.reward_tokens <= 0
+                    && (response.run_over
+                        || response.reward_tokens != 25L * (battleNumber - 1L)
                         || battleNumber == int.MaxValue
                         || response.next_battle_number != battleNumber + 1))
                 || (response.battle.winner == "enemy"
@@ -872,6 +880,61 @@ public class GameClient : Singleton<GameClient>
         }, error =>
         {
             isAbandoningBattleRun = false;
+            if (IsLoggedIn && CurrentPlayer.playerId == playerId)
+            {
+                onError?.Invoke(error);
+            }
+        }));
+    }
+
+    public void FastTravelBattleRun(
+        string runId, Action<BattleRunFastTravelResponseData> onSuccess, Action<string> onError)
+    {
+        if (!IsLoggedIn || !isBattleRunActive || isLoadingBattle || isStartingBattleRun
+            || isAbandoningBattleRun || isFastTravelingBattleRun
+            || string.IsNullOrWhiteSpace(runId) || runId != activeBattleRunId)
+        {
+            onError?.Invoke("The expedition is no longer available for fast travel.");
+            return;
+        }
+
+        isFastTravelingBattleRun = true;
+        string playerId = CurrentPlayer.playerId;
+        string query = "/battle-run/fast-travel?player_id="
+            + UnityWebRequest.EscapeURL(playerId)
+            + "&run_id=" + UnityWebRequest.EscapeURL(runId);
+        StartCoroutine(PostWithResponse(query, "{}", json =>
+        {
+            BattleRunFastTravelResponseData response =
+                JsonUtility.FromJson<BattleRunFastTravelResponseData>(json);
+            if (response == null || !response.success || response.run_id != runId
+                || response.next_battle_number != battleRunNextBattleNumber
+                || response.next_battle_available_at_epoch_ms <= 0
+                || response.server_time_epoch_ms <= 0 || response.stats == null)
+            {
+                throw new FormatException("response did not confirm expedition fast travel");
+            }
+            if (!IsLoggedIn || CurrentPlayer.playerId != playerId || activeBattleRunId != runId)
+            {
+                isFastTravelingBattleRun = false;
+                return;
+            }
+
+            isFastTravelingBattleRun = false;
+            CurrentPlayer.stats = response.stats;
+            battleRunNextBattleAvailableAtEpochMs = response.next_battle_available_at_epoch_ms;
+            battleRunServerTimeEpochMs = response.server_time_epoch_ms;
+            battleRunRealtimeAtSync = Time.realtimeSinceStartup;
+            battleRunMap?.FastTravelSucceeded(
+                response.next_battle_available_at_epoch_ms,
+                response.server_time_epoch_ms,
+                response.stats.travel_points,
+                response.stats.travel_points_next_at_epoch_ms);
+            ShowStatus();
+            onSuccess?.Invoke(response);
+        }, error =>
+        {
+            isFastTravelingBattleRun = false;
             if (IsLoggedIn && CurrentPlayer.playerId == playerId)
             {
                 onError?.Invoke(error);
@@ -1320,6 +1383,60 @@ public class GameClient : Singleton<GameClient>
         }, error => { onError?.Invoke(error); }));
     }
 
+    public void FetchSkillCatalog(
+        Action<SkillDefinitionData[]> onSuccess, Action<string> onError = null)
+    {
+        if (skillCatalogCache != null)
+        {
+            onSuccess?.Invoke(skillCatalogCache);
+            return;
+        }
+
+        StartCoroutine(Get("/database/skills", json =>
+        {
+            SkillCatalogResponse response = JsonUtility.FromJson<SkillCatalogResponse>(json);
+            if (response == null || !response.success || response.skills == null
+                || Array.Exists(response.skills, skill =>
+                    skill == null || string.IsNullOrWhiteSpace(skill.id)
+                    || string.IsNullOrWhiteSpace(skill.name)
+                    || string.IsNullOrWhiteSpace(skill.description)))
+            {
+                onError?.Invoke("Invalid skill catalog response from server.");
+                return;
+            }
+
+            skillCatalogCache = response.skills;
+            onSuccess?.Invoke(skillCatalogCache);
+        }, error => onError?.Invoke(error)));
+    }
+
+    public void FetchTrainingEventCatalog(
+        Action<TrainingEventSummaryData[]> onSuccess, Action<string> onError = null)
+    {
+        if (trainingEventCatalogCache != null)
+        {
+            onSuccess?.Invoke(trainingEventCatalogCache);
+            return;
+        }
+
+        StartCoroutine(Get("/database/events", json =>
+        {
+            TrainingEventCatalogResponse response = JsonUtility.FromJson<TrainingEventCatalogResponse>(json);
+            if (response == null || !response.success || response.events == null
+                || Array.Exists(response.events, item =>
+                    item == null || string.IsNullOrWhiteSpace(item.event_id)
+                    || string.IsNullOrWhiteSpace(item.name)
+                    || string.IsNullOrWhiteSpace(item.description)))
+            {
+                onError?.Invoke("Invalid training event catalog response from server.");
+                return;
+            }
+
+            trainingEventCatalogCache = response.events;
+            onSuccess?.Invoke(trainingEventCatalogCache);
+        }, error => onError?.Invoke(error)));
+    }
+
     public void PurchaseTrainingSkills(
         string[] skillIds, Action<TrainingRunData> onSuccess, Action<string> onError = null)
     {
@@ -1481,7 +1598,7 @@ public class GameClient : Singleton<GameClient>
             return;
         }
 
-        string query = $"/player-support-cards?player_id={UnityWebRequest.EscapeURL(CurrentPlayer.playerId)}";
+        string query = $"/database/user-cards?player_id={UnityWebRequest.EscapeURL(CurrentPlayer.playerId)}";
         StartCoroutine(Get(query, json =>
         {
             SupportCardsResponse response = JsonUtility.FromJson<SupportCardsResponse>(json);

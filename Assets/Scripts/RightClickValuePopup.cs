@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -15,6 +17,8 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         public PositionAffinity Affinity;
         public GearData Gear;
         public string[] Skills;
+        public string[] Events;
+        public bool IsFinishedTrainee;
     }
 
     private sealed class CardPopupData
@@ -52,7 +56,8 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
             Growth = catalog?.growth ?? characterData?.growth,
             Affinity = catalog?.affinity ?? characterData?.affinity,
             Gear = catalog?.gear ?? characterData?.gear,
-            Skills = catalog?.purchasable_skills ?? characterData?.skills
+            Skills = catalog?.purchasable_skills ?? characterData?.skills,
+            Events = catalog?.events ?? Array.Empty<string>()
         }, image);
     }
 
@@ -92,8 +97,35 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
             Growth = data?.growth,
             Affinity = data?.affinity,
             Gear = data?.gear,
-            Skills = data?.purchasable_skills
+            Skills = data?.purchasable_skills,
+            Events = data?.events ?? Array.Empty<string>()
         }, image, popupCanvas);
+    }
+
+    public static void ShowFinishedTrainee(
+        Transform popupParent, CharacterData trainee, Sprite image, Action onContinue)
+    {
+        if (popupParent == null || trainee == null || onContinue == null)
+        {
+            Debug.LogError("Cannot show finished trainee details without a parent, trainee, and continue action.");
+            return;
+        }
+
+        string name = string.IsNullOrWhiteSpace(trainee.name) ? trainee.id : trainee.name;
+        CharacterCatalogData catalog = trainee.data;
+        Open(popupParent, name, string.Empty, image, new CharacterPopupData
+        {
+            CharacterTitle = trainee.title,
+            Tier = trainee.tier,
+            BaseTraits = trainee.traits ?? catalog?.base_traits,
+            Growth = trainee.growth ?? catalog?.growth,
+            Affinity = trainee.affinity ?? catalog?.affinity,
+            Gear = trainee.gear ?? catalog?.gear,
+            TierBonus = 0,
+            Skills = trainee.skills ?? Array.Empty<string>(),
+            Events = Array.Empty<string>(),
+            IsFinishedTrainee = true
+        }, null, onContinue, false);
     }
 
     public void OnPointerClick(PointerEventData eventData)
@@ -184,7 +216,9 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         string details,
         Sprite sprite,
         CharacterPopupData characterData,
-        CardPopupData cardData)
+        CardPopupData cardData,
+        Action onContinue = null,
+        bool closeOnBackdrop = true)
     {
         if (activePopup != null)
         {
@@ -195,7 +229,10 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         Image backdrop = MakeImage(parent, "RightClickDetailsPopup", BackdropColor, Vector2.zero, Vector2.one);
         activePopup = backdrop.gameObject;
         Button backdropButton = AddShield(backdrop);
-        backdropButton.onClick.AddListener(Close);
+        if (closeOnBackdrop)
+        {
+            backdropButton.onClick.AddListener(Close);
+        }
 
         Image panel = MakeImage(backdrop.transform, "Panel", PanelColor,
             new Vector2(0.10f, 0.12f), new Vector2(0.90f, 0.88f));
@@ -233,7 +270,7 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
 
         if (characterData != null)
         {
-            BuildCharacterLayout(panel.transform, title, characterData);
+            BuildCharacterLayout(panel.transform, title, characterData, backdrop.gameObject, onContinue);
         }
         else if (cardData != null)
         {
@@ -268,10 +305,15 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         }
     }
 
-    private static void BuildCharacterLayout(Transform panel, string name, CharacterPopupData character)
+    private static void BuildCharacterLayout(
+        Transform panel,
+        string name,
+        CharacterPopupData character,
+        GameObject popupRoot,
+        Action onContinue)
     {
         TMP_Text nameText = MakeText(panel, "CharacterName",
-            new Vector2(0.48f, 0.84f), new Vector2(0.96f, 0.96f), 28f);
+            new Vector2(0.48f, 0.88f), new Vector2(0.96f, 0.96f), 28f);
         nameText.text = name;
         nameText.alignment = TextAlignmentOptions.Center;
         nameText.enableAutoSizing = true;
@@ -279,8 +321,13 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         nameText.fontSizeMax = 28f;
         nameText.richText = false;
 
+        TMP_Text stars = MakeText(panel, "Stars",
+            new Vector2(0.48f, 0.82f), new Vector2(0.96f, 0.88f), 24f);
+        stars.text = CharacterData.FormatStars(character.Tier);
+        stars.alignment = TextAlignmentOptions.Center;
+
         TMP_Text titleText = MakeText(panel, "CharacterTitle",
-            new Vector2(0.48f, 0.78f), new Vector2(0.96f, 0.84f), 19f);
+            new Vector2(0.48f, 0.76f), new Vector2(0.96f, 0.82f), 19f);
         titleText.text = character.CharacterTitle ?? string.Empty;
         titleText.alignment = TextAlignmentOptions.Center;
         titleText.enableAutoSizing = true;
@@ -288,15 +335,74 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         titleText.fontSizeMax = 19f;
         titleText.richText = false;
 
-        TMP_Text stars = MakeText(panel, "Stars",
-            new Vector2(0.48f, 0.72f), new Vector2(0.96f, 0.78f), 24f);
-        stars.text = CharacterData.FormatStars(character.Tier);
-        stars.alignment = TextAlignmentOptions.Center;
+        Transform content = MakeRect(panel, "CharacterTabContent",
+            new Vector2(0.48f, 0.12f), new Vector2(0.96f, 0.66f));
+        GameObject statsPage = MakePage(content, "StatsPage");
+        BuildCharacterStats(statsPage.transform, character);
+        GameObject skillsPage = MakePage(content, "SkillsPage");
+        GameObject eventsPage = character.IsFinishedTrainee
+            ? null
+            : MakePage(content, "EventsPage");
 
-        string[] traits =
+        List<string> tabNames = character.IsFinishedTrainee
+            ? new List<string> { "Stats", "Skills" }
+            : new List<string> { "Stats", "Skills", "Events" };
+        List<GameObject> pages = character.IsFinishedTrainee
+            ? new List<GameObject> { statsPage, skillsPage }
+            : new List<GameObject> { statsPage, skillsPage, eventsPage };
+        List<Image> tabImages = new List<Image>();
+        float tabWidth = 0.48f / tabNames.Count;
+        for (int i = 0; i < tabNames.Count; i++)
         {
-            "power", "agility", "impact", "defense", "finesse"
-        };
+            int tabIndex = i;
+            float left = 0.48f + i * tabWidth;
+            Image tabImage = MakeImage(panel.transform, $"Tab_{tabNames[i]}",
+                new Color(0.78f, 0.78f, 0.78f, 1f),
+                new Vector2(left, 0.68f), new Vector2(left + tabWidth, 0.75f));
+            Button tabButton = tabImage.gameObject.AddComponent<Button>();
+            tabButton.targetGraphic = tabImage;
+            tabButton.transition = Selectable.Transition.None;
+            tabButton.navigation = new Navigation { mode = Navigation.Mode.None };
+            tabButton.onClick.AddListener(() => SelectCharacterTab(tabIndex, pages, tabImages));
+
+            TMP_Text tabText = MakeText(tabImage.transform, "Label", Vector2.zero, Vector2.one, 18f);
+            tabText.text = tabNames[i];
+            tabText.alignment = TextAlignmentOptions.Center;
+            tabImages.Add(tabImage);
+        }
+
+        SelectCharacterTab(0, pages, tabImages);
+        BuildSkillPage(skillsPage.transform, character, popupRoot);
+        if (eventsPage != null)
+        {
+            BuildEventPage(eventsPage.transform, character.Events, popupRoot);
+        }
+
+        if (onContinue != null)
+        {
+            Image continueImage = MakeImage(panel, "ContinueButton",
+                new Color(0.35f, 0.65f, 0.34f, 1f),
+                new Vector2(0.78f, 0.035f), new Vector2(0.96f, 0.105f));
+            Button continueButton = continueImage.gameObject.AddComponent<Button>();
+            continueButton.targetGraphic = continueImage;
+            continueButton.transition = Selectable.Transition.None;
+            continueButton.navigation = new Navigation { mode = Navigation.Mode.None };
+            TMP_Text continueText = MakeText(continueImage.transform, "Label",
+                Vector2.zero, Vector2.one, 22f);
+            continueText.text = "Continue";
+            continueText.alignment = TextAlignmentOptions.Center;
+            continueText.color = Color.white;
+            continueButton.onClick.AddListener(() =>
+            {
+                Close();
+                onContinue();
+            });
+        }
+    }
+
+    private static void BuildCharacterStats(Transform content, CharacterPopupData character)
+    {
+        string[] traits = { "power", "agility", "impact", "defense", "finesse" };
         int[] traitValues = character.BaseTraits == null
             ? null
             : new[]
@@ -318,35 +424,31 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
                 character.Growth.finesse
             };
 
-        const float facilityLeft = 0.48f;
-        const float facilityWidth = 0.48f;
-        float facilityColumnWidth = facilityWidth / traits.Length;
+        float facilityColumnWidth = 1f / traits.Length;
         for (int i = 0; i < traits.Length; i++)
         {
-            float left = facilityLeft + i * facilityColumnWidth;
+            float left = i * facilityColumnWidth;
             float right = left + facilityColumnWidth;
-            Sprite facilityIconSprite = Resources.Load<Sprite>($"Images/Symbols/{traits[i]}");
-            if (facilityIconSprite != null)
+            Sprite iconSprite = Resources.Load<Sprite>($"Images/Symbols/{traits[i]}");
+            if (iconSprite != null)
             {
-                Image facilityIcon = MakeImage(panel, $"FacilityIcon_{traits[i]}", Color.white,
-                    new Vector2(left + facilityColumnWidth * 0.20f, 0.63f),
-                    new Vector2(right - facilityColumnWidth * 0.20f, 0.70f));
-                facilityIcon.sprite = facilityIconSprite;
-                facilityIcon.preserveAspect = true;
-                facilityIcon.raycastTarget = false;
+                Image icon = MakeImage(content, $"FacilityIcon_{traits[i]}", Color.white,
+                    new Vector2(left + facilityColumnWidth * 0.20f, 0.82f),
+                    new Vector2(right - facilityColumnWidth * 0.20f, 0.96f));
+                icon.sprite = iconSprite;
+                icon.preserveAspect = true;
+                icon.raycastTarget = false;
             }
 
-            TMP_Text traitValue = MakeText(panel, $"TraitValue_{traits[i]}",
-                new Vector2(left, 0.55f), new Vector2(right, 0.63f), 18f);
-            traitValue.text = traitValues == null
-                ? "-"
-                : (traitValues[i] + character.TierBonus).ToString();
-            traitValue.alignment = TextAlignmentOptions.Center;
+            TMP_Text value = MakeText(content, $"TraitValue_{traits[i]}",
+                new Vector2(left, 0.72f), new Vector2(right, 0.82f), 18f);
+            value.text = traitValues == null ? "-" : (traitValues[i] + character.TierBonus).ToString();
+            value.alignment = TextAlignmentOptions.Center;
 
-            TMP_Text growthValue = MakeText(panel, $"GrowthValue_{traits[i]}",
-                new Vector2(left, 0.47f), new Vector2(right, 0.55f), 17f);
-            growthValue.text = growthValues == null ? "-" : FormatPercent(growthValues[i]);
-            growthValue.alignment = TextAlignmentOptions.Center;
+            TMP_Text growth = MakeText(content, $"GrowthValue_{traits[i]}",
+                new Vector2(left, 0.64f), new Vector2(right, 0.72f), 16f);
+            growth.text = growthValues == null ? "-" : FormatPercent(growthValues[i]);
+            growth.alignment = TextAlignmentOptions.Center;
         }
 
         string[] positions = { "back", "mid", "close", "front" };
@@ -359,34 +461,34 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
                 character.Affinity.close,
                 character.Affinity.front
             };
-        float affinityColumnWidth = facilityWidth / positions.Length;
+        float affinityColumnWidth = 1f / positions.Length;
         for (int i = 0; i < positions.Length; i++)
         {
-            float left = facilityLeft + i * affinityColumnWidth;
+            float left = i * affinityColumnWidth;
             float right = left + affinityColumnWidth;
-            TMP_Text position = MakeText(panel, $"AffinityPosition_{positions[i]}",
-                new Vector2(left, 0.36f), new Vector2(right, 0.42f), 16f);
+            TMP_Text position = MakeText(content, $"AffinityPosition_{positions[i]}",
+                new Vector2(left, 0.44f), new Vector2(right, 0.52f), 15f);
             position.text = positions[i];
             position.alignment = TextAlignmentOptions.Center;
 
-            TMP_Text value = MakeText(panel, $"AffinityValue_{positions[i]}",
-                new Vector2(left, 0.30f), new Vector2(right, 0.36f), 18f);
+            TMP_Text value = MakeText(content, $"AffinityValue_{positions[i]}",
+                new Vector2(left, 0.36f), new Vector2(right, 0.44f), 18f);
             value.text = affinityValues == null ? "-" : affinityValues[i];
             value.alignment = TextAlignmentOptions.Center;
         }
 
         if (character.Gear != null && !string.IsNullOrWhiteSpace(character.Gear.name))
         {
-            TMP_Text gearName = MakeText(panel, "GearName",
-                new Vector2(0.48f, 0.23f), new Vector2(0.96f, 0.29f), 18f);
+            TMP_Text gearName = MakeText(content, "GearName",
+                new Vector2(0.02f, 0.24f), new Vector2(0.98f, 0.33f), 18f);
             gearName.text = character.Gear.name;
             gearName.fontStyle = FontStyles.Bold;
             gearName.alignment = TextAlignmentOptions.Center;
 
             if (!string.IsNullOrWhiteSpace(character.Gear.description))
             {
-                TMP_Text gearDescription = MakeText(panel, "GearDescription",
-                    new Vector2(0.48f, 0.16f), new Vector2(0.96f, 0.23f), 14f);
+                TMP_Text gearDescription = MakeText(content, "GearDescription",
+                    new Vector2(0.02f, 0.08f), new Vector2(0.98f, 0.24f), 14f);
                 gearDescription.text = character.Gear.description;
                 gearDescription.enableAutoSizing = true;
                 gearDescription.fontSizeMin = 10f;
@@ -394,17 +496,217 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
                 gearDescription.alignment = TextAlignmentOptions.Center;
             }
         }
+    }
 
-        if (character.Skills != null && character.Skills.Length > 0)
+    private static GameObject MakePage(Transform parent, string name)
+    {
+        RectTransform page = MakeRect(parent, name, Vector2.zero, Vector2.one);
+        page.gameObject.SetActive(false);
+        return page.gameObject;
+    }
+
+    private static void SelectCharacterTab(int selectedIndex, List<GameObject> pages, List<Image> tabs)
+    {
+        for (int i = 0; i < pages.Count; i++)
         {
-            TMP_Text skills = MakeText(panel, "Skills",
-                new Vector2(0.48f, 0.10f), new Vector2(0.96f, 0.16f), 13f);
-            skills.text = "Skills: " + string.Join(", ", character.Skills);
-            skills.enableAutoSizing = true;
-            skills.fontSizeMin = 9f;
-            skills.fontSizeMax = 13f;
-            skills.alignment = TextAlignmentOptions.Center;
+            pages[i].SetActive(i == selectedIndex);
+            tabs[i].color = i == selectedIndex
+                ? new Color(0.55f, 0.72f, 0.48f, 1f)
+                : new Color(0.78f, 0.78f, 0.78f, 1f);
         }
+    }
+
+    private static void BuildSkillPage(Transform page, CharacterPopupData character, GameObject popupRoot)
+    {
+        RectTransform content = CreateScrollContent(page, "Skills");
+        if (character.Skills == null || character.Skills.Length == 0)
+        {
+            AddContentMessage(content, "No skills available.");
+            return;
+        }
+
+        AddContentMessage(content, "Loading skills...");
+        GameClient client = GameClient.Instance;
+        if (client == null)
+        {
+            Debug.LogError("Cannot load character skill details because GameClient is unavailable.");
+            ReplaceContentWithMessage(content, "Skill details could not be loaded.");
+            return;
+        }
+
+        string[] skillIds = (string[])character.Skills.Clone();
+        client.FetchSkillCatalog(skills =>
+        {
+            if (activePopup != popupRoot)
+            {
+                return;
+            }
+
+            ClearContent(content);
+            Dictionary<string, SkillDefinitionData> skillsById =
+                new Dictionary<string, SkillDefinitionData>(StringComparer.Ordinal);
+            foreach (SkillDefinitionData skill in skills)
+            {
+                skillsById.Add(skill.id, skill);
+            }
+
+            foreach (string skillId in skillIds)
+            {
+                if (!skillsById.TryGetValue(skillId, out SkillDefinitionData skill))
+                {
+                    Debug.LogError($"Character references unknown skill '{skillId}'.", popupRoot);
+                    AddContentMessage(content, $"Missing skill details: {skillId}");
+                    continue;
+                }
+
+                SkillShopController.CreateReadOnlySkillItem(
+                    content, skill, character.IsFinishedTrainee);
+            }
+        }, error =>
+        {
+            if (activePopup != popupRoot)
+            {
+                return;
+            }
+
+            Debug.LogError($"Failed to load character skill details: {error}", popupRoot);
+            ReplaceContentWithMessage(content, "Skill details could not be loaded.");
+        });
+    }
+
+    private static void BuildEventPage(Transform page, string[] eventIds, GameObject popupRoot)
+    {
+        RectTransform content = CreateScrollContent(page, "Events");
+        if (eventIds == null || eventIds.Length == 0)
+        {
+            AddContentMessage(content, "No events.");
+            return;
+        }
+
+        AddContentMessage(content, "Loading events...");
+        GameClient client = GameClient.Instance;
+        if (client == null)
+        {
+            Debug.LogError("Cannot load character event details because GameClient is unavailable.");
+            ReplaceContentWithMessage(content, "Event details could not be loaded.");
+            return;
+        }
+
+        string[] ids = (string[])eventIds.Clone();
+        client.FetchTrainingEventCatalog(events =>
+        {
+            if (activePopup != popupRoot)
+            {
+                return;
+            }
+
+            ClearContent(content);
+            Dictionary<string, TrainingEventSummaryData> eventsById =
+                new Dictionary<string, TrainingEventSummaryData>(StringComparer.Ordinal);
+            foreach (TrainingEventSummaryData item in events)
+            {
+                eventsById.Add(item.event_id, item);
+            }
+
+            foreach (string eventId in ids)
+            {
+                if (!eventsById.TryGetValue(eventId, out TrainingEventSummaryData item))
+                {
+                    Debug.LogError($"Character references unknown event '{eventId}'.", popupRoot);
+                    AddContentMessage(content, $"Missing event details: {eventId}");
+                    continue;
+                }
+
+                AddEventSummary(content, item);
+            }
+        }, error =>
+        {
+            if (activePopup != popupRoot)
+            {
+                return;
+            }
+
+            Debug.LogError($"Failed to load character event details: {error}", popupRoot);
+            ReplaceContentWithMessage(content, "Event details could not be loaded.");
+        });
+    }
+
+    private static RectTransform CreateScrollContent(Transform page, string name)
+    {
+        Image viewportImage = MakeImage(page, $"{name}Viewport",
+            new Color(0f, 0f, 0f, 0f), Vector2.zero, Vector2.one);
+        RectTransform viewport = viewportImage.rectTransform;
+        viewport.gameObject.AddComponent<RectMask2D>();
+        ScrollRect scroll = viewport.gameObject.AddComponent<ScrollRect>();
+        scroll.viewport = viewport;
+        scroll.horizontal = false;
+        scroll.vertical = true;
+        scroll.movementType = ScrollRect.MovementType.Clamped;
+        scroll.scrollSensitivity = 30f;
+
+        GameObject contentObject = new GameObject($"{name}Content", typeof(RectTransform));
+        contentObject.layer = page.gameObject.layer;
+        contentObject.transform.SetParent(viewport, false);
+        RectTransform content = (RectTransform)contentObject.transform;
+        content.anchorMin = new Vector2(0f, 1f);
+        content.anchorMax = Vector2.one;
+        content.pivot = Vector2.up;
+        content.offsetMin = Vector2.zero;
+        content.offsetMax = Vector2.zero;
+
+        VerticalLayoutGroup layout = contentObject.AddComponent<VerticalLayoutGroup>();
+        layout.padding = new RectOffset(4, 4, 4, 4);
+        layout.spacing = 4f;
+        layout.childAlignment = TextAnchor.UpperCenter;
+        layout.childControlWidth = true;
+        layout.childControlHeight = true;
+        layout.childForceExpandWidth = true;
+        layout.childForceExpandHeight = false;
+
+        ContentSizeFitter fitter = contentObject.AddComponent<ContentSizeFitter>();
+        fitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+        fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        scroll.content = content;
+        return content;
+    }
+
+    private static void AddContentMessage(Transform content, string message)
+    {
+        TMP_Text text = MakeText(content, "Message", Vector2.zero, Vector2.one, 18f);
+        text.text = message;
+        text.alignment = TextAlignmentOptions.Center;
+        LayoutElement layout = text.gameObject.AddComponent<LayoutElement>();
+        layout.preferredHeight = 64f;
+    }
+
+    private static void ReplaceContentWithMessage(Transform content, string message)
+    {
+        ClearContent(content);
+        AddContentMessage(content, message);
+    }
+
+    private static void ClearContent(Transform content)
+    {
+        for (int i = content.childCount - 1; i >= 0; i--)
+        {
+            Destroy(content.GetChild(i).gameObject);
+        }
+    }
+
+    private static void AddEventSummary(Transform content, TrainingEventSummaryData summary)
+    {
+        Image background = MakeImage(content, $"Event_{summary.event_id}",
+            new Color(0.91f, 0.91f, 0.91f, 1f), Vector2.zero, Vector2.one);
+        LayoutElement layout = background.gameObject.AddComponent<LayoutElement>();
+        layout.preferredHeight = Mathf.Max(76f, 38f + Mathf.Ceil(summary.description.Length / 58f) * 22f);
+
+        TMP_Text text = MakeText(background.transform, "Summary",
+            new Vector2(0.03f, 0.04f), new Vector2(0.97f, 0.96f), 17f);
+        text.text = $"<b>{summary.name}</b>\n{summary.description}";
+        text.enableAutoSizing = true;
+        text.fontSizeMin = 12f;
+        text.fontSizeMax = 17f;
+        text.alignment = TextAlignmentOptions.MidlineLeft;
     }
 
     private static void BuildCardLayout(Transform panel, string name, SupportCardData card)

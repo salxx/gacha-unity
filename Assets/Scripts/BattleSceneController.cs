@@ -527,7 +527,11 @@ public sealed class BattleSceneController : MonoBehaviour
         {
             return false;
         }
-        if (!TryAssignRandomEnemySlots(combatants, out Dictionary<string, int> enemySlotIndices))
+        if (!TryAssignRandomEnemySlots(
+                combatants,
+                canvasRect,
+                out Dictionary<string, int> enemySlotIndices,
+                out Dictionary<string, EnemyVisualPlacement> enemyPlacements))
         {
             return false;
         }
@@ -570,9 +574,14 @@ public sealed class BattleSceneController : MonoBehaviour
             Image image = sideImages[sideIndex];
             string position = GetPosition(combatant);
             int slotIndex;
+            Vector3 imagePosition;
+            float imageScale = 1f;
             if (combatant.side == "enemy")
             {
                 slotIndex = enemySlotIndices[combatant.id];
+                EnemyVisualPlacement placement = enemyPlacements[combatant.id];
+                imagePosition = placement.worldPosition;
+                imageScale = placement.scale;
             }
             else
             {
@@ -586,13 +595,14 @@ public sealed class BattleSceneController : MonoBehaviour
                     positionSlotIndices.TryGetValue(positionKey, out slotIndex);
                     positionSlotIndices[positionKey] = slotIndex + 1;
                 }
-            }
-            Transform[] lanePositions = GetLanePositions(combatant.side, position);
-            if (slotIndex >= lanePositions.Length || lanePositions[slotIndex] == null)
-            {
-                ShowError("Assign a " + combatant.side + " position GameObject for "
+                Transform[] lanePositions = GetLanePositions(combatant.side, position);
+                if (slotIndex >= lanePositions.Length || lanePositions[slotIndex] == null)
+                {
+                    ShowError("Assign a " + combatant.side + " position GameObject for "
                     + position + " slot " + (slotIndex + 1) + " in the Inspector.");
-                return false;
+                    return false;
+                }
+                imagePosition = lanePositions[slotIndex].position;
             }
             if (combatant.side == "character" && !string.IsNullOrEmpty(combatant.character_id))
             {
@@ -616,7 +626,9 @@ public sealed class BattleSceneController : MonoBehaviour
                 image.rectTransform,
                 sliders,
                 canvasRect,
-                lanePositions[slotIndex]);
+                imagePosition,
+                imageScale,
+                combatant.side == "enemy");
             combatant.health = combatant.initial_health;
             combatantsById.Add(combatant.id, combatant);
             CombatantUi combatantUi = new CombatantUi(image, sliders[0], sliders[1]);
@@ -663,10 +675,14 @@ public sealed class BattleSceneController : MonoBehaviour
 
     private bool TryAssignRandomEnemySlots(
         List<BattleCombatant> combatants,
-        out Dictionary<string, int> slotIndices)
+        RectTransform canvasRect,
+        out Dictionary<string, int> slotIndices,
+        out Dictionary<string, EnemyVisualPlacement> placements)
     {
         slotIndices = new Dictionary<string, int>();
-        HashSet<string> processedLanes = new HashSet<string>();
+        placements = new Dictionary<string, EnemyVisualPlacement>();
+        Dictionary<string, List<BattleCombatant>> enemiesByLane =
+            new Dictionary<string, List<BattleCombatant>>();
         foreach (BattleCombatant combatant in combatants)
         {
             if (combatant.side != "enemy")
@@ -675,120 +691,97 @@ public sealed class BattleSceneController : MonoBehaviour
             }
 
             string lane = GetPosition(combatant);
-            if (!processedLanes.Add(lane))
+            if (!enemiesByLane.TryGetValue(lane, out List<BattleCombatant> laneEnemies))
             {
-                continue;
+                laneEnemies = new List<BattleCombatant>();
+                enemiesByLane.Add(lane, laneEnemies);
             }
+            laneEnemies.Add(combatant);
+        }
 
-            List<BattleCombatant> laneEnemies = new List<BattleCombatant>();
-            foreach (BattleCombatant candidate in combatants)
+        Dictionary<string, Vector3> laneCenters = new Dictionary<string, Vector3>();
+        List<float> laneCenterXs = new List<float>();
+        foreach (KeyValuePair<string, List<BattleCombatant>> lane in enemiesByLane)
+        {
+            Transform[] lanePositions = GetLanePositions("enemy", lane.Key);
+            Vector3 center = Vector3.zero;
+            int positionCount = 0;
+            foreach (Transform lanePosition in lanePositions)
             {
-                if (candidate.side == "enemy" && GetPosition(candidate) == lane)
+                if (lanePosition != null)
                 {
-                    laneEnemies.Add(candidate);
+                    center += canvasRect.InverseTransformPoint(lanePosition.position);
+                    positionCount++;
                 }
             }
-
-            Transform[] lanePositions = EnsureEnemyPositionCapacity(lane, laneEnemies.Count);
-            List<int> availableSlots = new List<int>();
-            for (int i = 0; i < lanePositions.Length; i++)
+            if (positionCount == 0)
             {
-                if (lanePositions[i] != null)
-                {
-                    availableSlots.Add(i);
-                }
-            }
-            if (laneEnemies.Count > availableSlots.Count)
-            {
-                ShowError("Assign a position GameObject for every enemy in the " + lane + " lane.");
+                ShowError("Assign a position GameObject for every enemy in the " + lane.Key + " lane.");
                 return false;
             }
+            center /= positionCount;
+            laneCenters.Add(lane.Key, center);
+            laneCenterXs.Add(center.x);
+        }
 
-            for (int i = 0; i < availableSlots.Count; i++)
+        float imageWidth = Mathf.Max(1f, enemyImages[0].rectTransform.rect.width);
+        float imageHeight = Mathf.Max(1f, enemyImages[0].rectTransform.rect.height);
+        float maxScaleForLaneSpacing = 1f;
+        if (laneCenterXs.Count > 1)
+        {
+            laneCenterXs.Sort();
+            float minimumLaneSpacing = float.PositiveInfinity;
+            for (int i = 1; i < laneCenterXs.Count; i++)
             {
-                int swapIndex = UnityEngine.Random.Range(i, availableSlots.Count);
-                (availableSlots[i], availableSlots[swapIndex]) =
-                    (availableSlots[swapIndex], availableSlots[i]);
+                minimumLaneSpacing = Mathf.Min(
+                    minimumLaneSpacing, laneCenterXs[i] - laneCenterXs[i - 1]);
+            }
+            maxScaleForLaneSpacing = Mathf.Clamp(
+                (minimumLaneSpacing - 12f) / imageWidth, 0.05f, 1f);
+        }
+
+        const float StackGapRatio = 0.08f;
+        float usableHeight = Mathf.Max(1f, canvasRect.rect.height * 0.85f);
+        foreach (KeyValuePair<string, List<BattleCombatant>> lane in enemiesByLane)
+        {
+            List<BattleCombatant> laneEnemies = lane.Value;
+            float totalHeightAtScaleOne =
+                imageHeight * (1f + (laneEnemies.Count - 1) * (1f + StackGapRatio));
+            float scale = Mathf.Min(
+                maxScaleForLaneSpacing,
+                usableHeight / totalHeightAtScaleOne);
+            scale = Mathf.Clamp(scale, 0.05f, 1f);
+
+            float scaledHeight = imageHeight * scale;
+            float step = scaledHeight * (1f + StackGapRatio);
+            float totalHeight = scaledHeight + step * (laneEnemies.Count - 1);
+            Vector3 laneCenter = laneCenters[lane.Key];
+            float groupCenterY = laneCenter.y + scaledHeight * 0.5f;
+            float firstPositionY = groupCenterY - totalHeight * 0.5f;
+            List<EnemyVisualPlacement> lanePlacements =
+                new List<EnemyVisualPlacement>(laneEnemies.Count);
+            for (int i = 0; i < laneEnemies.Count; i++)
+            {
+                Vector3 localPosition = new Vector3(
+                    laneCenter.x, firstPositionY + step * i, laneCenter.z);
+                lanePlacements.Add(new EnemyVisualPlacement(
+                    canvasRect.TransformPoint(localPosition), scale, i));
+            }
+
+            for (int i = 0; i < lanePlacements.Count; i++)
+            {
+                int swapIndex = UnityEngine.Random.Range(i, lanePlacements.Count);
+                (lanePlacements[i], lanePlacements[swapIndex]) =
+                    (lanePlacements[swapIndex], lanePlacements[i]);
             }
             for (int i = 0; i < laneEnemies.Count; i++)
             {
-                slotIndices.Add(laneEnemies[i].id, availableSlots[i]);
+                EnemyVisualPlacement placement = lanePlacements[i];
+                slotIndices.Add(laneEnemies[i].id, placement.slotIndex);
+                placements.Add(laneEnemies[i].id, placement);
             }
         }
         return true;
-    }
-
-    private Transform[] EnsureEnemyPositionCapacity(string lane, int requiredCount)
-    {
-        Transform[] positions = GetLanePositions("enemy", lane);
-        int baseCount = positions.Length;
-        if (requiredCount <= baseCount)
-        {
-            return positions;
-        }
-
-        Transform firstPosition = null;
-        for (int i = 0; i < positions.Length; i++)
-        {
-            if (positions[i] != null)
-            {
-                firstPosition = positions[i];
-                break;
-            }
-        }
-        if (firstPosition == null)
-        {
-            return positions;
-        }
-
-        Array.Resize(ref positions, requiredCount);
-        float rowSpacing = 0.5f;
-        float totalSpacing = 0f;
-        int measuredGaps = 0;
-        for (int i = 1; i < baseCount; i++)
-        {
-            if (positions[i - 1] != null && positions[i] != null)
-            {
-                totalSpacing += Vector3.Distance(positions[i - 1].position, positions[i].position);
-                measuredGaps++;
-            }
-        }
-        if (measuredGaps > 0)
-        {
-            rowSpacing = Mathf.Max(0.1f, totalSpacing / measuredGaps * 0.8f);
-        }
-
-        for (int i = baseCount; i < requiredCount; i++)
-        {
-            int baseIndex = i % baseCount;
-            int row = i / baseCount;
-            Transform reference = positions[baseIndex] ?? firstPosition;
-            GameObject slot = new GameObject("Enemy_" + lane + "_Position_" + i, typeof(RectTransform));
-            slot.layer = reference.gameObject.layer;
-            RectTransform slotRect = (RectTransform)slot.transform;
-            slotRect.SetParent(reference.parent, false);
-            slotRect.position = reference.position + Vector3.down * (rowSpacing * row);
-            positions[i] = slotRect;
-        }
-
-        SetEnemyLanePositions(lane, positions);
-        return positions;
-    }
-
-    private void SetEnemyLanePositions(string lane, Transform[] positions)
-    {
-        switch (lane)
-        {
-            case "front":
-                enemyFrontPositions = positions;
-                break;
-            case "mid":
-                enemyMidPositions = positions;
-                break;
-            case "back":
-                enemyBackPositions = positions;
-                break;
-        }
     }
 
     private bool EnsureImageCapacity(ref Image[] images, int requiredCount, string side)
@@ -868,7 +861,9 @@ public sealed class BattleSceneController : MonoBehaviour
         RectTransform imageRect,
         Slider[] sliders,
         RectTransform canvasRect,
-        Transform lanePosition)
+        Vector3 position,
+        float scale,
+        bool applyScale)
     {
         Vector3[] sliderOffsets = new Vector3[sliders.Length];
         for (int i = 0; i < sliders.Length; i++)
@@ -878,7 +873,11 @@ public sealed class BattleSceneController : MonoBehaviour
         }
 
         imageRect.SetParent(canvasRect, true);
-        imageRect.position = lanePosition.position;
+        imageRect.position = position;
+        if (applyScale)
+        {
+            imageRect.localScale = Vector3.one * scale;
+        }
 
         for (int i = 0; i < sliders.Length; i++)
         {
@@ -1627,6 +1626,20 @@ public sealed class BattleSceneController : MonoBehaviour
             this.slider = slider;
             this.cooldownSlider = cooldownSlider;
             healthText = CreateHealthText(slider);
+        }
+    }
+
+    private readonly struct EnemyVisualPlacement
+    {
+        public readonly Vector3 worldPosition;
+        public readonly float scale;
+        public readonly int slotIndex;
+
+        public EnemyVisualPlacement(Vector3 worldPosition, float scale, int slotIndex)
+        {
+            this.worldPosition = worldPosition;
+            this.scale = scale;
+            this.slotIndex = slotIndex;
         }
     }
 

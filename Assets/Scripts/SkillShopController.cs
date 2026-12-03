@@ -10,6 +10,8 @@ public sealed class SkillShopController : MonoBehaviour, IPointerClickHandler
 {
     private const string BasicTemplateMarker = "(Basic)";
     private const string AdvancedTemplateMarker = "(Advanced)";
+    private static GameObject basicReadOnlyTemplate;
+    private static GameObject advancedReadOnlyTemplate;
 
     private sealed class SkillEntry
     {
@@ -169,6 +171,50 @@ public sealed class SkillShopController : MonoBehaviour, IPointerClickHandler
         UpdateDisplay();
     }
 
+    public static GameObject CreateReadOnlySkillItem(
+        Transform parent, SkillDefinitionData skill, bool purchased)
+    {
+        GameObject template = ReadOnlyTemplateFor(skill);
+        if (template == null)
+        {
+            return null;
+        }
+
+        GameObject item = Instantiate(template, parent, false);
+        item.name = $"Skill_{skill.id}";
+        item.SetActive(true);
+        Button button = item.GetComponent<Button>();
+        Image background = item.GetComponent<Image>();
+        TMP_Text skillText = item.transform.Find("SkillText")?.GetComponent<TMP_Text>();
+        Transform cost = item.transform.Find("Cost");
+        if (button == null || background == null || skillText == null || cost == null)
+        {
+            Debug.LogError($"SkillShop template for '{skill.id}' is missing a required UI component.", item);
+            Destroy(item);
+            return null;
+        }
+
+        button.onClick.RemoveAllListeners();
+        button.transition = Selectable.Transition.None;
+        button.interactable = false;
+        skillText.text = $"<b>{skill.name}</b>{ScalingIcons(skill)}"
+            + (purchased ? " <color=#4E704A>[Purchased]</color>" : string.Empty)
+            + $"\n{DescriptionWithLanes(skill)}";
+        cost.gameObject.SetActive(false);
+        if (purchased)
+        {
+            background.color = new Color(0.65f, 0.78f, 0.63f, background.color.a);
+        }
+
+        LayoutElement layout = item.GetComponent<LayoutElement>();
+        if (layout == null)
+        {
+            layout = item.AddComponent<LayoutElement>();
+        }
+        layout.preferredHeight = 100f;
+        return item;
+    }
+
     public void OnPointerClick(PointerEventData eventData)
     {
         if (eventData.pointerPressRaycast.gameObject == gameObject)
@@ -237,6 +283,70 @@ public sealed class SkillShopController : MonoBehaviour, IPointerClickHandler
         {
             return advancedTemplate;
         }
+        return null;
+    }
+
+    private static GameObject ReadOnlyTemplateFor(SkillDefinitionData skill)
+    {
+        if (skill == null || string.IsNullOrWhiteSpace(skill.id))
+        {
+            Debug.LogError("Cannot create a skill card without a skill ID.");
+            return null;
+        }
+
+        bool advanced;
+        if (skill.id.EndsWith("a", StringComparison.OrdinalIgnoreCase))
+        {
+            advanced = false;
+        }
+        else if (skill.id.EndsWith("b", StringComparison.OrdinalIgnoreCase))
+        {
+            advanced = true;
+        }
+        else
+        {
+            Debug.LogError($"Skill '{skill.id}' does not identify a basic or advanced template.");
+            return null;
+        }
+
+        GameObject cachedTemplate = advanced ? advancedReadOnlyTemplate : basicReadOnlyTemplate;
+        if (cachedTemplate != null)
+        {
+            return cachedTemplate;
+        }
+
+        GameObject prefab = Resources.Load<GameObject>("Prefabs/SkillShop");
+        Transform content = prefab != null
+            ? prefab.transform.Find("Scroll View/Viewport/Content")
+            : null;
+        if (content == null)
+        {
+            Debug.LogError("Could not load SkillShop templates from Resources/Prefabs/SkillShop.prefab.");
+            return null;
+        }
+
+        string marker = advanced ? AdvancedTemplateMarker : BasicTemplateMarker;
+        for (int i = 0; i < content.childCount; i++)
+        {
+            Transform child = content.GetChild(i);
+            Transform skillTextTransform = child.Find("SkillText");
+            TMP_Text text = skillTextTransform != null
+                ? skillTextTransform.GetComponent<TMP_Text>()
+                : null;
+            if (child.name == "PurchasableSkill" && text != null && text.text.Contains(marker))
+            {
+                if (advanced)
+                {
+                    advancedReadOnlyTemplate = child.gameObject;
+                    return advancedReadOnlyTemplate;
+                }
+
+                basicReadOnlyTemplate = child.gameObject;
+                return basicReadOnlyTemplate;
+            }
+        }
+
+        Debug.LogError($"SkillShop prefab is missing its {marker} template.");
         return null;
     }
 

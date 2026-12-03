@@ -433,13 +433,41 @@ public class TrainingManager : MonoBehaviour
             return;
         }
 
+        CharacterData finishedTrainee = run.IsCompleted ? run.trainee : null;
+        Sprite finishedTraineeImage = finishedTrainee != null
+            ? Resources.Load<Sprite>($"Images/Characters/{finishedTrainee.id}")
+            : null;
+        Canvas canvas = endTrainingButton.GetComponentInParent<Canvas>();
+        GameClient client = GameClient.Instance;
         SetBusy(true);
-        if (GameClient.Instance != null)
+        if (client != null)
         {
-            GameClient.Instance.EndAndResetTraining(() =>
+            client.EndAndResetTraining(() =>
             {
                 SetBusy(false);
-                GameClient.Instance.UnloadTrainingScene();
+                if (finishedTrainee == null)
+                {
+                    client.UnloadTrainingScene();
+                    return;
+                }
+
+                if (canvas == null)
+                {
+                    Debug.LogError("Cannot show finished trainee details because the End Training button is not under a Canvas.");
+                    client.UnloadTrainingScene();
+                    return;
+                }
+
+                if (finishedTraineeImage == null)
+                {
+                    Debug.LogError($"Missing finished trainee image for {finishedTrainee.id}.");
+                }
+
+                RightClickValuePopup.ShowFinishedTrainee(
+                    canvas.transform,
+                    finishedTrainee,
+                    finishedTraineeImage,
+                    () => client.UnloadTrainingScene());
             }, error =>
             {
                 SetBusy(false);
@@ -837,12 +865,25 @@ public class TrainingManager : MonoBehaviour
         eventTitleText = CreateEventText("EventTitle", 48, TextAlignmentOptions.Bottom,
             new Vector2(0.5f, 0f), new Vector2(0f, eventImageHeight * 0.5f + 60f), new Vector2(1000f, 90f));
         eventTitleText.fontStyle = FontStyles.Bold;
-        eventTitleText.text = view.name;
+        eventTitleText.text = BuildEventTitle(view);
         eventMessageText = CreateEventText("EventMessage", 32, TextAlignmentOptions.Top,
             new Vector2(0.5f, 1f), new Vector2(0f, -eventImageHeight * 0.5f - 30f), new Vector2(1000f, 300f));
         eventMessageText.text = HasEventAnimation(view, 0) ? "" : view.text[0];
 
         StartCoroutine(FadeInEventOverlayWhenReady());
+    }
+
+    private static string BuildEventTitle(TrainingEventData view)
+    {
+        if (view.chain_length <= 1 || view.chain_progress <= 0)
+        {
+            return view.name;
+        }
+
+        int filledCount = Mathf.Clamp(view.chain_progress, 0, view.chain_length);
+        return view.name + "  "
+            + new string('\u25CF', filledCount)
+            + new string('\u25CB', view.chain_length - filledCount);
     }
 
     private Sprite FindSupportCardEventSprite(string eventId)
@@ -1197,6 +1238,7 @@ public class TrainingManager : MonoBehaviour
                 return;
             }
             currentEvent = response.@event;
+            eventTitleText.text = BuildEventTitle(currentEvent);
             StartCoroutine(DisplayEventLine(0, EventClickDelaySeconds));
         }, error =>
         {
@@ -1204,6 +1246,7 @@ public class TrainingManager : MonoBehaviour
             GameClient.Instance.FetchTrainingEvent(view =>
             {
                 currentEvent = view;
+                eventTitleText.text = BuildEventTitle(currentEvent);
                 StartCoroutine(DisplayEventLine(0, EventClickDelaySeconds));
             }, refreshError =>
             {

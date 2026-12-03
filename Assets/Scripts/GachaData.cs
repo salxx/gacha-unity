@@ -115,6 +115,28 @@ public class TrainingSkillsResponse
 }
 
 [Serializable]
+public class SkillCatalogResponse
+{
+    public bool success;
+    public SkillDefinitionData[] skills = Array.Empty<SkillDefinitionData>();
+}
+
+[Serializable]
+public class TrainingEventSummaryData
+{
+    public string event_id;
+    public string name;
+    public string description;
+}
+
+[Serializable]
+public class TrainingEventCatalogResponse
+{
+    public bool success;
+    public TrainingEventSummaryData[] events = Array.Empty<TrainingEventSummaryData>();
+}
+
+[Serializable]
 public class SkillPurchaseRequestData
 {
     public string[] skill_ids = Array.Empty<string>();
@@ -183,6 +205,7 @@ public class CharacterCatalogData
     public PositionAffinity affinity;
     public GearData gear;
     public string[] purchasable_skills = Array.Empty<string>();
+    public string[] events = Array.Empty<string>();
 }
 
 [Serializable]
@@ -298,6 +321,17 @@ public class BattleRunAbandonResponseData
 {
     public bool success;
     public string message;
+}
+
+[Serializable]
+public class BattleRunFastTravelResponseData
+{
+    public bool success;
+    public string run_id;
+    public int next_battle_number;
+    public long next_battle_available_at_epoch_ms;
+    public long server_time_epoch_ms;
+    public PlayerStats stats;
 }
 
 [Serializable]
@@ -491,6 +525,8 @@ public class TrainingEventData
     public int page;
     public int total_pages;
     public int pages_remaining;
+    public int chain_progress;
+    public int chain_length;
     public EventEffectData[] effects = Array.Empty<EventEffectData>();
 }
 
@@ -535,6 +571,7 @@ public class GachaRewardData
     public GearData gear;
     public string[] skills;
     public string[] purchasable_skills = Array.Empty<string>();
+    public string[] events = Array.Empty<string>();
 }
 
 [Serializable]

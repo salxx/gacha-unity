@@ -19,6 +19,8 @@ public sealed class BattleRunMap : MonoBehaviour
     private const float RewardTransferDuration = 1f;
     private const float ExpeditionStartMessageDuration = 2f;
     private const long ExpeditionStartMessageDurationMillis = 2000L;
+    private const int MaxTravelPoints = 4;
+    private const long TravelPointIntervalMillis = 3_600_000L;
 
     private static readonly Color PanelColor = new Color(0.07f, 0.1f, 0.15f, 1f);
     private static readonly Color ViewportColor = new Color(0.035f, 0.055f, 0.085f, 1f);
@@ -48,12 +50,15 @@ public sealed class BattleRunMap : MonoBehaviour
     private Button currentBattleButton;
     private Button abandonButton;
     private TMP_Text abandonButtonLabel;
+    private Button fastTravelButton;
+    private TMP_Text fastTravelButtonLabel;
     private Button rewardPopupButton;
     private Button claimButton;
     private Button continueButton;
     private TMP_Text claimButtonLabel;
     private TMP_Text continueButtonLabel;
     private GameObject rewardPopupOverlay;
+    private GameObject abandonConfirmationOverlay;
     private string runId;
     private string teamId;
     private string[] characterIds = Array.Empty<string>();
@@ -71,12 +76,16 @@ public sealed class BattleRunMap : MonoBehaviour
     private bool isShowingExpeditionStart;
     private bool initialTravelHasCarryover;
     private bool isAbandoning;
+    private bool isFastTraveling;
     private bool rewardPopupIsDefeat;
     private bool isTransferringReward;
+    private Coroutine expeditionStartSequence;
     private long rewardBeforeBattle;
     private long rewardAfterBattle;
     private int newRewardTokens;
     private float rewardTransferStartedAt;
+    private int travelPoints;
+    private long travelPointsNextAtEpochMs;
 
     public static BattleRunMap Create(Transform parent, GameClient gameClient, Sprite sprite)
     {
@@ -105,7 +114,8 @@ public sealed class BattleRunMap : MonoBehaviour
     public void Open(
         string newRunId, string newTeamId, int battleNumber, string[] partyCharacterIds,
         long travelSeconds, long availableAtEpochMs, long serverTimeEpochMs, long totalRewards,
-        long expeditionStartedAtEpochMs, bool hasInitialTravelCarryover, bool showStartSequence)
+        long expeditionStartedAtEpochMs, bool hasInitialTravelCarryover, bool showStartSequence,
+        int currentTravelPoints, long nextTravelPointAtEpochMs)
     {
         runId = newRunId;
         teamId = newTeamId;
@@ -119,13 +129,25 @@ public sealed class BattleRunMap : MonoBehaviour
         SetServerClock(serverTimeEpochMs);
         runOver = false;
         isMoving = false;
+        if (expeditionStartSequence != null)
+        {
+            StopCoroutine(expeditionStartSequence);
+            expeditionStartSequence = null;
+        }
         isOpeningExpedition = battleNumber == 1 && availableAtEpochMs > serverTimeEpochMs;
-        isShowingExpeditionStart = showStartSequence && isOpeningExpedition;
+        isShowingExpeditionStart = showStartSequence && battleNumber == 1;
         initialTravelHasCarryover = battleNumber == 1 && hasInitialTravelCarryover;
         isAbandoning = false;
+        isFastTraveling = false;
+        travelPoints = Mathf.Clamp(currentTravelPoints, 0, MaxTravelPoints);
+        travelPointsNextAtEpochMs = nextTravelPointAtEpochMs;
         if (rewardPopupOverlay != null)
         {
             rewardPopupOverlay.SetActive(false);
+        }
+        if (abandonConfirmationOverlay != null)
+        {
+            abandonConfirmationOverlay.SetActive(false);
         }
 
         titleText.text = "ENDLESS EXPEDITION";
@@ -133,15 +155,16 @@ public sealed class BattleRunMap : MonoBehaviour
         gameObject.SetActive(true);
         transform.SetAsLastSibling();
         closeButton.interactable = true;
-        SetRouteScrollingEnabled(!isOpeningExpedition
+        SetRouteScrollingEnabled((!isOpeningExpedition && !isShowingExpeditionStart)
             || (initialTravelHasCarryover && !isShowingExpeditionStart));
         expeditionStartText.gameObject.SetActive(false);
         BuildRoute();
         UpdateTotalRewardsText();
         UpdateAbandonButton();
+        UpdateFastTravelButton();
         if (isShowingExpeditionStart)
         {
-            StartCoroutine(PlayExpeditionStartSequence());
+            expeditionStartSequence = StartCoroutine(PlayExpeditionStartSequence());
         }
     }
 
@@ -180,8 +203,10 @@ public sealed class BattleRunMap : MonoBehaviour
             return;
         }
 
+        UpdateTravelPoints();
         UpdateRewardTransfer();
         UpdateAbandonButton();
+        UpdateFastTravelButton();
         if (runOver)
         {
             return;
@@ -238,7 +263,7 @@ public sealed class BattleRunMap : MonoBehaviour
         }
     }
 
-    private void AbandonExpedition()
+    private void ShowAbandonConfirmation()
     {
         if (!CanAbandonExpedition())
         {
@@ -246,6 +271,20 @@ public sealed class BattleRunMap : MonoBehaviour
             return;
         }
 
+        abandonConfirmationOverlay.SetActive(true);
+        abandonConfirmationOverlay.transform.SetAsLastSibling();
+    }
+
+    private void ConfirmAbandonExpedition()
+    {
+        if (!CanAbandonExpedition())
+        {
+            abandonConfirmationOverlay.SetActive(false);
+            UpdateAbandonButton();
+            return;
+        }
+
+        abandonConfirmationOverlay.SetActive(false);
         isAbandoning = true;
         closeButton.interactable = false;
         UpdateAbandonButton();
@@ -261,6 +300,85 @@ public sealed class BattleRunMap : MonoBehaviour
             statusText.text = "Could not abandon expedition: " + error;
             UpdateAbandonButton();
         });
+    }
+
+    private bool CanFastTravel()
+    {
+        return nextBattleNumber >= 2 && !runOver && !isMoving && !isAbandoning && !isFastTraveling
+            && !IsNextBattleAvailable();
+    }
+
+    private void UpdateFastTravelButton()
+    {
+        if (fastTravelButton == null)
+        {
+            return;
+        }
+
+        bool availableForRun = nextBattleNumber >= 2 && !runOver;
+        fastTravelButton.gameObject.SetActive(availableForRun);
+        if (!availableForRun)
+        {
+            return;
+        }
+
+        fastTravelButtonLabel.text = "Fast Travel\n" + travelPoints + "TP -> "
+            + Mathf.Max(0, travelPoints - 1) + "TP";
+        bool canFastTravel = CanFastTravel() && travelPoints > 0;
+        fastTravelButton.interactable = canFastTravel;
+        SetButtonColors(fastTravelButton, canFastTravel
+            ? new Color(0.25f, 0.51f, 0.66f, 1f)
+            : FutureNodeColor);
+    }
+
+    private void FastTravel()
+    {
+        if (!CanFastTravel() || travelPoints <= 0)
+        {
+            UpdateFastTravelButton();
+            return;
+        }
+
+        isFastTraveling = true;
+        UpdateFastTravelButton();
+        statusText.text = "Fast traveling...";
+        client.FastTravelBattleRun(runId, response =>
+        {
+            isFastTraveling = false;
+        }, error =>
+        {
+            isFastTraveling = false;
+            statusText.text = "Could not fast travel: " + error;
+            UpdateFastTravelButton();
+        });
+    }
+
+    public void FastTravelSucceeded(
+        long availableAtEpochMs, long serverTimeEpochMs, int currentTravelPoints,
+        long nextTravelPointAtEpochMs)
+    {
+        isFastTraveling = false;
+        nextBattleAvailableAtEpochMs = availableAtEpochMs;
+        travelPoints = Mathf.Clamp(currentTravelPoints, 0, MaxTravelPoints);
+        travelPointsNextAtEpochMs = nextTravelPointAtEpochMs;
+        SetServerClock(serverTimeEpochMs);
+        UpdateFastTravelButton();
+        UpdateAbandonButton();
+    }
+
+    private void UpdateTravelPoints()
+    {
+        long now = EstimatedServerTimeEpochMs();
+        while (travelPoints < MaxTravelPoints && travelPointsNextAtEpochMs > 0L
+            && now >= travelPointsNextAtEpochMs)
+        {
+            travelPoints++;
+            travelPointsNextAtEpochMs += TravelPointIntervalMillis;
+        }
+        if (travelPoints >= MaxTravelPoints)
+        {
+            travelPointsNextAtEpochMs = 0L;
+        }
     }
 
     public void BattleStartFailed(string error)
@@ -300,7 +418,7 @@ public sealed class BattleRunMap : MonoBehaviour
             new Vector2(0.92f, 0.9f), 19f);
         statusText.alignment = TextAlignmentOptions.Center;
         totalRewardsText = MakeText(panel.transform, "TotalRewards",
-            new Vector2(0.06f, 0.025f), new Vector2(0.62f, 0.105f), 18f);
+            new Vector2(0.06f, 0.025f), new Vector2(0.38f, 0.105f), 18f);
         totalRewardsText.alignment = TextAlignmentOptions.MidlineLeft;
 
         closeButton = MakeAnchoredButton(panel.transform, "Close",
@@ -308,12 +426,17 @@ public sealed class BattleRunMap : MonoBehaviour
             new Color(0.48f, 0.51f, 0.55f, 1f), out TMP_Text closeLabel);
         closeLabel.text = "X";
         closeButton.onClick.AddListener(() => client.HideBattleRunMap());
+        fastTravelButton = MakeAnchoredButton(panel.transform, "FastTravel",
+            new Vector2(0.4f, 0.025f), new Vector2(0.65f, 0.105f),
+            new Color(0.25f, 0.51f, 0.66f, 1f), out fastTravelButtonLabel);
+        fastTravelButtonLabel.fontSize = 14f;
+        fastTravelButton.onClick.AddListener(FastTravel);
         abandonButton = MakeAnchoredButton(panel.transform, "AbandonExpedition",
-            new Vector2(0.67f, 0.025f), new Vector2(0.96f, 0.105f),
+            new Vector2(0.68f, 0.025f), new Vector2(0.96f, 0.105f),
             new Color(0.55f, 0.22f, 0.22f, 1f), out abandonButtonLabel);
         abandonButtonLabel.text = "Abandon Expedition";
         abandonButtonLabel.fontSize = 17f;
-        abandonButton.onClick.AddListener(AbandonExpedition);
+        abandonButton.onClick.AddListener(ShowAbandonConfirmation);
 
         Image viewportImage = MakeImage(panel.transform, "RouteViewport", ViewportColor,
             new Vector2(0.07f, 0.13f), new Vector2(0.93f, 0.82f));
@@ -341,6 +464,7 @@ public sealed class BattleRunMap : MonoBehaviour
         expeditionStartText.fontStyle = FontStyles.Bold;
         expeditionStartText.raycastTarget = false;
         expeditionStartText.gameObject.SetActive(false);
+        BuildAbandonConfirmation();
     }
 
     private void BuildRewardPopup()
@@ -377,6 +501,37 @@ public sealed class BattleRunMap : MonoBehaviour
         continueButton.onClick.AddListener(CloseRewardPopup);
         continueButton.gameObject.SetActive(false);
         rewardPopupOverlay.SetActive(false);
+    }
+
+    private void BuildAbandonConfirmation()
+    {
+        Image overlay = MakeImage(transform, "AbandonConfirmationOverlay",
+            new Color(0.01f, 0.02f, 0.035f, 0.82f), Vector2.zero, Vector2.one);
+        abandonConfirmationOverlay = overlay.gameObject;
+        Button blocker = overlay.gameObject.AddComponent<Button>();
+        blocker.targetGraphic = overlay;
+        blocker.transition = Selectable.Transition.None;
+        blocker.navigation = new Navigation { mode = Navigation.Mode.None };
+
+        Image popup = MakeImage(overlay.transform, "ConfirmationPopup",
+            PanelColor, new Vector2(0.2f, 0.38f), new Vector2(0.8f, 0.62f));
+        popup.raycastTarget = false;
+        TMP_Text message = MakeText(popup.transform, "Message",
+            new Vector2(0.06f, 0.52f), new Vector2(0.94f, 0.92f), 24f);
+        message.text = "Abandon this expedition?\nEarned rewards will be kept.";
+
+        Button cancelButton = MakeAnchoredButton(popup.transform, "Cancel",
+            new Vector2(0.12f, 0.1f), new Vector2(0.46f, 0.4f),
+            new Color(0.38f, 0.43f, 0.5f, 1f), out TMP_Text cancelLabel);
+        cancelLabel.text = "Cancel";
+        cancelButton.onClick.AddListener(() => abandonConfirmationOverlay.SetActive(false));
+
+        Button confirmButton = MakeAnchoredButton(popup.transform, "Confirm",
+            new Vector2(0.54f, 0.1f), new Vector2(0.88f, 0.4f),
+            new Color(0.55f, 0.22f, 0.22f, 1f), out TMP_Text confirmLabel);
+        confirmLabel.text = "Abandon";
+        confirmButton.onClick.AddListener(ConfirmAbandonExpedition);
+        abandonConfirmationOverlay.SetActive(false);
     }
 
     private void ShowRewardPopup(int rewardTokens, bool defeat, long totalRewards)
@@ -616,6 +771,14 @@ public sealed class BattleRunMap : MonoBehaviour
         {
             return;
         }
+        if (expeditionStartSequence != null)
+        {
+            StopCoroutine(expeditionStartSequence);
+            expeditionStartSequence = null;
+            expeditionStartText.gameObject.SetActive(false);
+            isShowingExpeditionStart = false;
+            SetRouteScrollingEnabled(true);
+        }
         StartCoroutine(MovePartyToWaypoint(battleNumber));
     }
 
@@ -702,11 +865,24 @@ public sealed class BattleRunMap : MonoBehaviour
         expeditionStartText.transform.SetAsLastSibling();
         yield return new WaitForSecondsRealtime(ExpeditionStartMessageDuration);
         expeditionStartText.gameObject.SetActive(false);
-        isShowingExpeditionStart = false;
-        if (initialTravelHasCarryover)
+
+        if (partyMarker != null && waypointPositions.Count > 1 && nextBattleNumber == 1)
         {
-            SetRouteScrollingEnabled(true);
+            Vector2 start = partyMarker.anchoredPosition;
+            Vector2 end = waypointPositions[1] + Vector2.up * PartyMarkerOffset;
+            float elapsed = 0f;
+            while (elapsed < 2f && nextBattleNumber == 1 && !runOver)
+            {
+                elapsed += Time.unscaledDeltaTime;
+                partyMarker.anchoredPosition = Vector2.Lerp(start, end, Mathf.Clamp01(elapsed / 2f));
+                yield return null;
+            }
+            partyMarker.anchoredPosition = end;
         }
+
+        isShowingExpeditionStart = false;
+        expeditionStartSequence = null;
+        SetRouteScrollingEnabled(true);
     }
 
     private void ScrollToWaypoint(int waypointIndex)
