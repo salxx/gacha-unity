@@ -18,6 +18,7 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         public GearData Gear;
         public string[] Skills;
         public string[] Events;
+        public string ScoreRank;
         public bool IsFinishedTrainee;
         public bool HidePositionAffinity;
         public string BattleSummary;
@@ -87,6 +88,9 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
             {
                 CharacterTitle = trainee.title,
                 Tier = trainee.tier,
+                ScoreRank = finished.has_score
+                    ? FinishedTraineeRanking.GetRank(finished.score)
+                    : null,
                 BaseTraits = trainee.traits ?? trainee.data?.base_traits,
                 Growth = trainee.growth ?? trainee.data?.growth,
                 Affinity = trainee.affinity ?? trainee.data?.affinity,
@@ -464,8 +468,22 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         GameObject popupRoot,
         Action onContinue)
     {
+        bool showScoreRank = !string.IsNullOrWhiteSpace(character.ScoreRank);
+        if (showScoreRank)
+        {
+            TMP_Text rankText = MakeText(panel, "ScoreRank",
+                new Vector2(0.48f, 0.92f), new Vector2(0.96f, 0.98f), 32f);
+            rankText.text = FinishedTraineeRanking.FormatRank(character.ScoreRank);
+            rankText.alignment = TextAlignmentOptions.Center;
+            rankText.enableAutoSizing = true;
+            rankText.fontSizeMin = 20f;
+            rankText.fontSizeMax = 32f;
+            FinishedTraineeRanking.ApplyRankOutline(rankText, character.ScoreRank);
+        }
+
         TMP_Text nameText = MakeText(panel, "CharacterName",
-            new Vector2(0.48f, 0.88f), new Vector2(0.96f, 0.96f), 28f);
+            new Vector2(0.48f, showScoreRank ? 0.86f : 0.88f),
+            new Vector2(0.96f, showScoreRank ? 0.92f : 0.96f), 28f);
         nameText.text = name;
         nameText.alignment = TextAlignmentOptions.Center;
         nameText.enableAutoSizing = true;
@@ -474,12 +492,14 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         nameText.richText = false;
 
         TMP_Text stars = MakeText(panel, "Stars",
-            new Vector2(0.48f, 0.82f), new Vector2(0.96f, 0.88f), 24f);
+            new Vector2(0.48f, showScoreRank ? 0.80f : 0.82f),
+            new Vector2(0.96f, showScoreRank ? 0.86f : 0.88f), 24f);
         stars.text = CharacterData.FormatStars(character.Tier);
         stars.alignment = TextAlignmentOptions.Center;
 
         TMP_Text titleText = MakeText(panel, "CharacterTitle",
-            new Vector2(0.48f, 0.76f), new Vector2(0.96f, 0.82f), 19f);
+            new Vector2(0.48f, showScoreRank ? 0.74f : 0.76f),
+            new Vector2(0.96f, showScoreRank ? 0.80f : 0.82f), 19f);
         titleText.text = character.CharacterTitle ?? string.Empty;
         titleText.alignment = TextAlignmentOptions.Center;
         titleText.enableAutoSizing = true;

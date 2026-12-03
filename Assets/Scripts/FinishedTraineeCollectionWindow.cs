@@ -165,18 +165,33 @@ public sealed class FinishedTraineeCollectionWindow : MonoBehaviour
 
         Image scoreBackground = MakeImage(portrait.transform, "ScoreBackground",
             new Color(0f, 0f, 0f, 0.72f),
-            new Vector2(0.02f, 0.79f), new Vector2(0.57f, 0.99f));
+            new Vector2(0.02f, 0.72f), new Vector2(0.57f, 0.99f));
         scoreBackground.raycastTarget = false;
+        TMP_Text rank = MakeText(scoreBackground.transform, "Rank",
+            new Vector2(0.02f, 0.52f), new Vector2(0.98f, 0.98f), 30f);
+        rank.alignment = TextAlignmentOptions.Center;
+        rank.color = Color.white;
+        rank.enableAutoSizing = true;
+        rank.fontSizeMin = 12f;
+        rank.fontSizeMax = 30f;
         TMP_Text score = MakeText(scoreBackground.transform, "Score",
-            Vector2.zero, Vector2.one, 16f);
-        score.text = finished.has_score
-            ? $"<b>{FinishedTraineeRanking.GetRank(finished.score)}</b>\nScore: {finished.score}"
-            : "N/A\nScore: N/A";
+            new Vector2(0.02f, 0.02f), new Vector2(0.98f, 0.48f), 12f);
+        score.text = finished.has_score ? $"Score: {finished.score}" : "Score: N/A";
         score.alignment = TextAlignmentOptions.Center;
         score.color = Color.white;
         score.enableAutoSizing = true;
-        score.fontSizeMin = 10f;
-        score.fontSizeMax = 16f;
+        score.fontSizeMin = 9f;
+        score.fontSizeMax = 12f;
+        if (finished.has_score)
+        {
+            string rankValue = FinishedTraineeRanking.GetRank(finished.score);
+            rank.text = FinishedTraineeRanking.FormatRank(rankValue);
+            FinishedTraineeRanking.ApplyRankOutline(rank, rankValue);
+        }
+        else
+        {
+            rank.text = "N/A";
+        }
 
         nameLabel.rectTransform.anchorMin = new Vector2(0.04f, 0.04f);
         nameLabel.rectTransform.anchorMax = new Vector2(0.96f, 0.22f);

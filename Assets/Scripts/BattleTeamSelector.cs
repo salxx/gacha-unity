@@ -17,6 +17,7 @@ public sealed class BattleTeamSelector : MonoBehaviour
     private readonly string[] selectedIds = new string[8];
     private readonly Button[] slotButtons = new Button[8];
     private readonly TMP_Text[] slotLabels = new TMP_Text[8];
+    private readonly TMP_Text[] slotRankLabels = new TMP_Text[8];
     private readonly Image[] slotPortraits = new Image[8];
     private readonly Dictionary<string, FinishedTraineeData> traineesById =
         new Dictionary<string, FinishedTraineeData>(StringComparer.Ordinal);
@@ -235,12 +236,14 @@ public sealed class BattleTeamSelector : MonoBehaviour
             if (id == null)
             {
                 slotLabels[i].text = "Select character";
+                slotRankLabels[i].text = "";
                 slotPortraits[i].gameObject.SetActive(false);
                 RightClickValuePopup.ClearBinding(slotButtons[i].gameObject);
             }
             else if (!traineesById.TryGetValue(id, out FinishedTraineeData finished))
             {
                 slotLabels[i].text = "<color=#802020>Missing trainee\nReplace or clear</color>";
+                slotRankLabels[i].text = "";
                 slotPortraits[i].gameObject.SetActive(false);
                 RightClickValuePopup.ClearBinding(slotButtons[i].gameObject);
             }
@@ -252,8 +255,12 @@ public sealed class BattleTeamSelector : MonoBehaviour
                 string modifierText = modifier == 0 ? "" : modifier > 0
                     ? $" <color=#19501E>+{modifier}%</color>"
                     : $" <color=#802020>{modifier}%</color>";
-                slotLabels[i].text = $"{finished.trainee.name}\n{FinishedTraineeRanking.GetRank(finished.score)}"
-                    + $" ({finished.score})\n{char.ToUpperInvariant(lane[0])}{lane.Substring(1)} {affinity}{modifierText}";
+                string rank = FinishedTraineeRanking.GetRank(finished.score);
+                slotLabels[i].text = $"{finished.trainee.name}\n({finished.score})"
+                    + $"\n{char.ToUpperInvariant(lane[0])}{lane.Substring(1)} "
+                    + $"{affinity}{modifierText}";
+                slotRankLabels[i].text = FinishedTraineeRanking.FormatRank(rank);
+                FinishedTraineeRanking.ApplyRankOutline(slotRankLabels[i], rank);
                 SetPortrait(slotPortraits[i], finished.trainee.id);
                 RightClickValuePopup.BindFinishedTrainee(
                     slotButtons[i].gameObject, finished, slotPortraits[i].sprite);
@@ -296,12 +303,21 @@ public sealed class BattleTeamSelector : MonoBehaviour
             Image portrait = MakePortrait(button.transform, new Vector2(0.01f, 0.06f), new Vector2(0.15f, 0.94f));
             SetPortrait(portrait, candidate.trainee.id);
             RightClickValuePopup.BindFinishedTrainee(button.gameObject, candidate, portrait.sprite);
-            TMP_Text text = MakeText(button.transform, new Vector2(0.17f, 0.04f), new Vector2(0.99f, 0.96f), 22);
+            TMP_Text rankLabel = MakeText(button.transform, new Vector2(0.16f, 0.12f),
+                new Vector2(0.33f, 0.88f), 32);
+            rankLabel.alignment = TextAlignmentOptions.Center;
+            string rank = FinishedTraineeRanking.GetRank(candidate.score);
+            rankLabel.text = FinishedTraineeRanking.FormatRank(rank);
+            FinishedTraineeRanking.ApplyRankOutline(rankLabel, rank);
+
+            TMP_Text text = MakeText(button.transform, new Vector2(0.35f, 0.04f), new Vector2(0.99f, 0.96f), 22);
             PositionAffinity affinity = candidate.trainee.affinity;
             text.alignment = TextAlignmentOptions.MidlineLeft;
-            text.text = $"{candidate.trainee.name}  |  {FinishedTraineeRanking.GetRank(candidate.score)}"
-                + $" ({candidate.score})\nFront {affinity.front}   Close {affinity.close}"
-                + $"   Mid {affinity.mid}   Back {affinity.back}";
+            text.text = $"{candidate.trainee.name} ({candidate.score})"
+                + $"\nFront {affinity.front}"
+                + $"   Close {affinity.close}"
+                + $"   Mid {affinity.mid}"
+                + $"   Back {affinity.back}";
             button.onClick.AddListener(() =>
             {
                 SelectCandidate(candidate);
@@ -440,6 +456,9 @@ public sealed class BattleTeamSelector : MonoBehaviour
                 slotPortraits[index] = MakePortrait(button.transform, new Vector2(0.02f, 0.08f), new Vector2(0.32f, 0.92f));
                 slotLabels[index] = MakeText(button.transform, new Vector2(0.34f, 0.04f), new Vector2(0.98f, 0.96f), 21);
                 slotLabels[index].alignment = TextAlignmentOptions.Center;
+                slotRankLabels[index] = MakeText(button.transform,
+                    new Vector2(0.34f, 0.40f), new Vector2(0.58f, 0.60f), 30);
+                slotRankLabels[index].alignment = TextAlignmentOptions.Center;
                 button.onClick.AddListener(() => OpenCandidatePopup(index));
             }
         }
