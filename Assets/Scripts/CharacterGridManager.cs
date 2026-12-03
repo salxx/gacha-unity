@@ -52,6 +52,9 @@ public class CharacterGridManager : MonoBehaviour, IPointerClickHandler
         }
 
         contentPanel = scrollRect.content;
+        RightClickValuePopup.AddClickHint(scrollRect.transform.parent, "CharacterInteractionHint",
+            "Left Mouse: Select - Right Mouse: Details", new Color(0.1f, 0.1f, 0.1f, 1f),
+            new Vector2(0.61f, 0.015f), new Vector2(0.98f, 0.07f), 14f);
 
         Shader outlineShader = Shader.Find("Custom/SpriteGlowOutline");
         if (outlineShader == null)

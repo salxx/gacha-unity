@@ -62,6 +62,7 @@ public class GameClient : Singleton<GameClient>
     private DailyLoginPopup dailyLoginPopup;
     private SkillDefinitionData[] skillCatalogCache;
     private TrainingEventSummaryData[] trainingEventCatalogCache;
+    private CharacterData[] characterCatalogCache;
 
     public PlayerData CurrentPlayer { get; private set; }
     public string BackendUrl => backendUrl;
@@ -1484,12 +1485,13 @@ public class GameClient : Singleton<GameClient>
     public void FetchTrainingEventCatalog(
         Action<TrainingEventSummaryData[]> onSuccess, Action<string> onError = null)
     {
-        if (trainingEventCatalogCache != null)
+        if (trainingEventCatalogCache != null && trainingEventCatalogCache.Length > 0)
         {
             onSuccess?.Invoke(trainingEventCatalogCache);
             return;
         }
 
+        trainingEventCatalogCache = null;
         StartCoroutine(Get("/database/events", json =>
         {
             TrainingEventCatalogResponse response = JsonUtility.FromJson<TrainingEventCatalogResponse>(json);
@@ -1500,6 +1502,12 @@ public class GameClient : Singleton<GameClient>
                     || string.IsNullOrWhiteSpace(item.description)))
             {
                 onError?.Invoke("Invalid training event catalog response from server.");
+                return;
+            }
+
+            if (response.events.Length == 0)
+            {
+                onError?.Invoke("Training event catalog response contained no event definitions.");
                 return;
             }
 
@@ -1550,8 +1558,58 @@ public class GameClient : Singleton<GameClient>
             {
                 throw new FormatException("response did not contain valid daily gacha banners");
             }
-            onSuccess(response);
+
+            if (!string.IsNullOrWhiteSpace(response.support_card.character_color))
+            {
+                onSuccess(response);
+                return;
+            }
+
+            FetchCharacterCatalog(characters =>
+            {
+                CharacterData featuredCharacter = Array.Find(
+                    characters, character => character.id == response.support_card.character_id);
+                if (featuredCharacter == null || !IsValidBannerColor(featuredCharacter.color))
+                {
+                    Debug.LogWarning(
+                        $"Could not resolve a valid color for featured character {response.support_card.character_id}.");
+                }
+                else
+                {
+                    response.support_card.character_color = featuredCharacter.color;
+                }
+
+                onSuccess(response);
+            }, error =>
+            {
+                Debug.LogWarning($"Could not load the character catalog for the featured banner color: {error}");
+                onSuccess(response);
+            });
         }, onError));
+    }
+
+    public void FetchCharacterCatalog(Action<CharacterData[]> onSuccess, Action<string> onError = null)
+    {
+        if (characterCatalogCache != null && characterCatalogCache.Length > 0)
+        {
+            onSuccess?.Invoke(characterCatalogCache);
+            return;
+        }
+
+        StartCoroutine(Get("/database.json", json =>
+        {
+            CharacterCatalogResponse response = JsonUtility.FromJson<CharacterCatalogResponse>(json);
+            if (response == null || response.characters == null || response.characters.Length == 0
+                || Array.Exists(response.characters, character =>
+                    character == null || string.IsNullOrWhiteSpace(character.id)))
+            {
+                onError?.Invoke("Invalid character catalog response from server.");
+                return;
+            }
+
+            characterCatalogCache = response.characters;
+            onSuccess?.Invoke(characterCatalogCache);
+        }, error => onError?.Invoke(error)));
     }
 
     private static bool IsValidDailyGacha(DailyFeaturedGacha banner, bool supportCard)
@@ -1559,8 +1617,14 @@ public class GameClient : Singleton<GameClient>
         return banner != null && !string.IsNullOrWhiteSpace(banner.featured_id)
             && !string.IsNullOrWhiteSpace(banner.character_id) && !string.IsNullOrWhiteSpace(banner.name)
             && !string.IsNullOrWhiteSpace(banner.title) && !string.IsNullOrWhiteSpace(banner.rotation_date)
+            && (string.IsNullOrWhiteSpace(banner.character_color) || IsValidBannerColor(banner.character_color))
             && DateTimeOffset.TryParse(banner.ends_at, out _)
             && IsValidBannerTrait(supportCard ? banner.facility : banner.main_trait);
+    }
+
+    private static bool IsValidBannerColor(string color)
+    {
+        return color != null && color.Length == 6 && ColorUtility.TryParseHtmlString("#" + color, out _);
     }
 
     private static bool IsValidBannerTrait(string trait)
@@ -1570,6 +1634,12 @@ public class GameClient : Singleton<GameClient>
     }
 
     public void Pull(string banner, DailyFeaturedGacha featured, Action<string> onError)
+    {
+        Pull(banner, featured, featured != null && banner == "SUPPORT_CARD", onError);
+    }
+
+    public void Pull(
+        string banner, DailyFeaturedGacha featured, bool specialSupportCardBanner, Action<string> onError)
     {
         if (!IsLoggedIn)
         {
@@ -1608,7 +1678,7 @@ public class GameClient : Singleton<GameClient>
             CurrentPlayer.stats = response.stats ?? CurrentPlayer.stats;
             CurrentPlayer.AddRewards(response.rewards, banner.Equals("CHARACTER"));
             ShowStatus();
-            GachaItemSpawner.Instance.AssembleRewards(response.rewards);
+            GachaItemSpawner.Instance.AssembleRewards(response.rewards, featured, specialSupportCardBanner);
             OnPullFinished?.Invoke();
         }, error =>
         {

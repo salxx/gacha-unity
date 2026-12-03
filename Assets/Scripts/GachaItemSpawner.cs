@@ -140,7 +140,8 @@ public class GachaItemSpawner : Singleton<GachaItemSpawner>
     /// <summary>
     /// Replaces any currently shown rewards with the given ones, using the configured strategy.
     /// </summary>
-    public void AssembleRewards(GachaReward[] rewards)
+    public void AssembleRewards(
+        GachaReward[] rewards, DailyFeaturedGacha featured = null, bool specialSupportCardBanner = false)
     {
         ClearSpawnedItems();
 
@@ -151,7 +152,7 @@ public class GachaItemSpawner : Singleton<GachaItemSpawner>
 
         if (rewards[0].IsSupportCard)
         {
-            AssembleRewardsSupportCard(rewards);
+            AssembleRewardsSupportCard(rewards, featured, specialSupportCardBanner);
         }
         else if (strategy == SpawnStrategy.Line)
         {
@@ -242,7 +243,8 @@ public class GachaItemSpawner : Singleton<GachaItemSpawner>
 
     #region Support card booster pack strategy
 
-    private void AssembleRewardsSupportCard(GachaReward[] rewards)
+    private void AssembleRewardsSupportCard(
+        GachaReward[] rewards, DailyFeaturedGacha featured, bool specialSupportCardBanner)
     {
         queuedRewards = (GachaReward[])rewards.Clone();
         maxRevealedIndex = -1;
@@ -257,16 +259,17 @@ public class GachaItemSpawner : Singleton<GachaItemSpawner>
         OnSequenceStarted?.Invoke();
 
         StopReveal();
-        revealCoroutine = StartCoroutine(SupportCardBoosterSequenceRoutine());
+        revealCoroutine = StartCoroutine(SupportCardBoosterSequenceRoutine(featured, specialSupportCardBanner));
     }
 
-    private IEnumerator SupportCardBoosterSequenceRoutine()
+    private IEnumerator SupportCardBoosterSequenceRoutine(
+        DailyFeaturedGacha featured, bool specialSupportCardBanner)
     {
         isRevealing = true;
         nextButton.interactable = false;
         nextPullToggle.interactable = false;
 
-        boosterPack.SetupPulls(queuedRewards);
+        boosterPack.SetupPulls(queuedRewards, featured, specialSupportCardBanner);
         yield return boosterPack.PlayIntroRoutine(queuedRewards.Length);
 
         yield return RevealBoosterCardLoop(0);
@@ -611,6 +614,9 @@ public class GachaItemSpawner : Singleton<GachaItemSpawner>
 
         image.sprite = cardSprite;
         RightClickValuePopup.BindReward(canvas.gameObject, reward, cardSprite, pullCanvas);
+        RightClickValuePopup.AddClickHint(pullCanvas.transform, "RewardInteractionHint",
+            "Right Mouse: Details", Color.white,
+            new Vector2(0.68f, 0.015f), new Vector2(0.98f, 0.06f), 15f);
         foreach (Image overlay in canvas.GetComponentsInChildren<Image>(true))
         {
             if (overlay != image)
@@ -647,6 +653,9 @@ public class GachaItemSpawner : Singleton<GachaItemSpawner>
         image.sprite = characterSprite;
         image.preserveAspect = true;
         RightClickValuePopup.BindReward(canvas.gameObject, reward, characterSprite, pullCanvas);
+        RightClickValuePopup.AddClickHint(pullCanvas.transform, "RewardInteractionHint",
+            "Right Mouse: Details", Color.white,
+            new Vector2(0.68f, 0.015f), new Vector2(0.98f, 0.06f), 15f);
     }
 
     private void ShowRewardInfo(GachaReward reward)

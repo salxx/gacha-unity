@@ -236,11 +236,13 @@ public sealed class BattleTeamSelector : MonoBehaviour
             {
                 slotLabels[i].text = "Select character";
                 slotPortraits[i].gameObject.SetActive(false);
+                RightClickValuePopup.ClearBinding(slotButtons[i].gameObject);
             }
             else if (!traineesById.TryGetValue(id, out FinishedTraineeData finished))
             {
                 slotLabels[i].text = "<color=#802020>Missing trainee\nReplace or clear</color>";
                 slotPortraits[i].gameObject.SetActive(false);
+                RightClickValuePopup.ClearBinding(slotButtons[i].gameObject);
             }
             else
             {
@@ -253,6 +255,8 @@ public sealed class BattleTeamSelector : MonoBehaviour
                 slotLabels[i].text = $"{finished.trainee.name}\n{FinishedTraineeRanking.GetRank(finished.score)}"
                     + $" ({finished.score})\n{char.ToUpperInvariant(lane[0])}{lane.Substring(1)} {affinity}{modifierText}";
                 SetPortrait(slotPortraits[i], finished.trainee.id);
+                RightClickValuePopup.BindFinishedTrainee(
+                    slotButtons[i].gameObject, finished, slotPortraits[i].sprite);
             }
         }
         clearButton.interactable = ready && !saving && selectedSlot >= 0 && selectedIds[selectedSlot] != null;
@@ -291,6 +295,7 @@ public sealed class BattleTeamSelector : MonoBehaviour
             button.interactable = !saving;
             Image portrait = MakePortrait(button.transform, new Vector2(0.01f, 0.06f), new Vector2(0.15f, 0.94f));
             SetPortrait(portrait, candidate.trainee.id);
+            RightClickValuePopup.BindFinishedTrainee(button.gameObject, candidate, portrait.sprite);
             TMP_Text text = MakeText(button.transform, new Vector2(0.17f, 0.04f), new Vector2(0.99f, 0.96f), 22);
             PositionAffinity affinity = candidate.trainee.affinity;
             text.alignment = TextAlignmentOptions.MidlineLeft;
@@ -441,6 +446,9 @@ public sealed class BattleTeamSelector : MonoBehaviour
 
         statusText = MakeText(panel.transform, new Vector2(0.02f, 0.09f), new Vector2(0.98f, 0.16f), 20);
         statusText.alignment = TextAlignmentOptions.MidlineLeft;
+        RightClickValuePopup.AddClickHint(panel.transform, "TeamInteractionHint",
+            "Left Mouse: Select / Change - Right Mouse: Details", new Color(0.1f, 0.1f, 0.1f, 1f),
+            new Vector2(0.35f, 0.02f), new Vector2(0.77f, 0.08f), 14f);
         startButton = MakeActionButton(panel.transform, "Start expedition", new Vector2(0.79f, 0.02f), new Vector2(0.98f, 0.08f));
         SetButtonSprite(startButton, buttonSprite);
         SetGreenButtonColors(startButton);
@@ -459,6 +467,9 @@ public sealed class BattleTeamSelector : MonoBehaviour
         AddClickShield(popupPanel);
         candidateTitle = MakeText(popupPanel.transform, new Vector2(0.04f, 0.89f), new Vector2(0.96f, 0.98f), 27);
         candidateTitle.alignment = TextAlignmentOptions.Center;
+        RightClickValuePopup.AddClickHint(popupPanel.transform, "CandidateInteractionHint",
+            "Left Mouse: Select - Right Mouse: Details", new Color(0.1f, 0.1f, 0.1f, 1f),
+            new Vector2(0.66f, 0.04f), new Vector2(0.96f, 0.13f), 13f);
         TMP_Text subtitle = MakeText(popupPanel.transform, new Vector2(0.04f, 0.83f), new Vector2(0.96f, 0.89f), 19);
         subtitle.text = "Finished trainees (highest score first)";
         subtitle.alignment = TextAlignmentOptions.Center;

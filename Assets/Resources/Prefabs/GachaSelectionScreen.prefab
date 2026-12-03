@@ -32,8 +32,8 @@ RectTransform:
   m_Children: []
   m_Father: {fileID: 2289015565463485664}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0.03, y: 0.1}
-  m_AnchorMax: {x: 0.29, y: 0.9}
+  m_AnchorMin: {x: 0.61, y: -0.1}
+  m_AnchorMax: {x: 1, y: 1.1}
   m_AnchoredPosition: {x: 0, y: 0}
   m_SizeDelta: {x: 0, y: 0}
   m_Pivot: {x: 0.5, y: 0.5}
@@ -1826,5 +1826,8 @@ MonoBehaviour:
   - {fileID: 6078525985280217509}
   - {fileID: 3855887242739726038}
   status: {fileID: 6753204832865839967}
+  boosterSeason1Prefab: {fileID: 3691441556814234606, guid: e716b3c2ae6f59d4fa3afc748095b6b1, type: 3}
+  boosterSpecialPrefab: {fileID: 6085410284664325920, guid: ce51ca8d1f7b17b41848ab052038910e, type: 3}
   characterLabelWithPortraitMinX: 0.39
-  supportCardLabelWithPortraitMinX: 0.3
+  supportCardLabelWithPortraitMinX: 0.23
+  supportCardLabelWithPortraitMaxX: 0.6

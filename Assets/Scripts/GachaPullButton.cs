@@ -17,6 +17,7 @@ public class GachaPullButton : MonoBehaviour
     private GachaSelectionScreen selectionScreen;
     private string targetGacha;
     private DailyFeaturedGacha featuredGacha;
+    private bool isSpecialSupportCardBanner;
     private GachaItemSpawner activeSpawner;
     private bool isLoadingGachaScene;
     private bool isWaitingForPullResponse;
@@ -72,7 +73,7 @@ public class GachaPullButton : MonoBehaviour
         selectionScreen.Open();
     }
 
-    private void StartPull(string target, DailyFeaturedGacha featured)
+    private void StartPull(string target, DailyFeaturedGacha featured, bool specialSupportCardBanner)
     {
         if (isLoadingGachaScene || isGachaSceneBusy || client == null || !client.IsLoggedIn)
         {
@@ -80,6 +81,7 @@ public class GachaPullButton : MonoBehaviour
         }
         targetGacha = target;
         featuredGacha = featured;
+        isSpecialSupportCardBanner = specialSupportCardBanner;
         isLoadingGachaScene = true;
         isGachaSceneBusy = true;
         client.StartCoroutine(LoadGachaSceneAndPull());
@@ -117,7 +119,7 @@ public class GachaPullButton : MonoBehaviour
         isWaitingForPullResponse = true;
         hasPullResponse = false;
         hasSequenceEnded = false;
-        client.Pull(targetGacha, featuredGacha, selectionScreen.ShowError);
+        client.Pull(targetGacha, featuredGacha, isSpecialSupportCardBanner, selectionScreen.ShowError);
     }
 
     private void HandlePullFinished()

@@ -75,7 +75,7 @@ public sealed class FinishedTraineeCollectionWindow : MonoBehaviour
         statusText.alignment = TextAlignmentOptions.Center;
 
         RectTransform scrollRoot = MakeRect(panel.transform, "TraineeGrid",
-            new Vector2(0.04f, 0.05f), new Vector2(0.96f, 0.82f));
+            new Vector2(0.04f, 0.11f), new Vector2(0.96f, 0.82f));
         ScrollRect scroll = scrollRoot.gameObject.AddComponent<ScrollRect>();
         Image viewportImage = MakeImage(scrollRoot, "Viewport",
             new Color(0.92f, 0.92f, 0.92f, 1f), Vector2.zero, Vector2.one);
@@ -96,6 +96,9 @@ public sealed class FinishedTraineeCollectionWindow : MonoBehaviour
         scroll.vertical = true;
         scroll.movementType = ScrollRect.MovementType.Clamped;
         scroll.scrollSensitivity = 35f;
+        RightClickValuePopup.AddClickHint(panel.transform, "InteractionHint",
+            "Right Mouse: Details", new Color(0.1f, 0.1f, 0.1f, 1f),
+            new Vector2(0.68f, 0.045f), new Vector2(0.96f, 0.095f), 15f);
     }
 
     private void LoadTrainees(int request, FinishedTraineeData[] loaded)

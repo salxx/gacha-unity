@@ -105,6 +105,9 @@ public sealed class BattleSceneController : MonoBehaviour
         CreateReplayProgress(canvasRect);
         CreateResultText(canvasRect);
         CreateResultClickButton(canvasRect);
+        RightClickValuePopup.AddClickHint(canvasRect, "BattleInteractionHint",
+            "Right Mouse: Pause and View Details", Color.white,
+            new Vector2(0.65f, 0.015f), new Vector2(0.98f, 0.06f), 15f);
     }
 
     private void CreateReplayProgress(RectTransform canvasRect)
@@ -630,6 +633,30 @@ public sealed class BattleSceneController : MonoBehaviour
                 imageScale,
                 combatant.side == "enemy");
             combatant.health = combatant.initial_health;
+            GameObject detailsTarget = CreateCombatantDetailsTarget(image);
+            RightClickValuePopup.BindBattleCombatant(
+                detailsTarget,
+                string.IsNullOrWhiteSpace(combatant.name) ? combatant.side : combatant.name,
+                combatant.character_title,
+                combatant.tier,
+                ToTraits(combatant.traits),
+                combatant.health,
+                combatant.max_health,
+                position,
+                combatant.skills,
+                image.sprite,
+                () =>
+                {
+                    bool wasPaused = isBattlePaused;
+                    PauseBattle();
+                    return () =>
+                    {
+                        if (!wasPaused)
+                        {
+                            ResumeBattle();
+                        }
+                    };
+                });
             combatantsById.Add(combatant.id, combatant);
             CombatantUi combatantUi = new CombatantUi(image, sliders[0], sliders[1]);
             uiByCombatantId.Add(combatant.id, combatantUi);
@@ -647,6 +674,48 @@ public sealed class BattleSceneController : MonoBehaviour
         SortCombatantRenderOrder(combatantRenderOrder);
         speedButton.transform.SetAsLastSibling();
         return true;
+    }
+
+    private static GameObject CreateCombatantDetailsTarget(Image image)
+    {
+        Transform existing = image.transform.Find("DetailsClickTarget");
+        GameObject target;
+        if (existing != null)
+        {
+            target = existing.gameObject;
+        }
+        else
+        {
+            target = new GameObject(
+                "DetailsClickTarget", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+            target.layer = image.gameObject.layer;
+            target.transform.SetParent(image.transform, false);
+        }
+
+        RectTransform rect = (RectTransform)target.transform;
+        rect.anchorMin = Vector2.zero;
+        rect.anchorMax = Vector2.one;
+        rect.offsetMin = Vector2.zero;
+        rect.offsetMax = Vector2.zero;
+        rect.SetAsLastSibling();
+        Image clickImage = target.GetComponent<Image>();
+        clickImage.color = new Color(0f, 0f, 0f, 0f);
+        clickImage.raycastTarget = true;
+        return target;
+    }
+
+    private static Traits ToTraits(BattleTraits traits)
+    {
+        return traits == null
+            ? null
+            : new Traits
+            {
+                power = traits.power,
+                agility = traits.agility,
+                impact = traits.impact,
+                defense = traits.defense,
+                finesse = traits.finesse
+            };
     }
 
     private static void SortCombatantRenderOrder(List<CombatantRenderOrder> combatants)
@@ -1842,6 +1911,7 @@ public sealed class BattleSceneController : MonoBehaviour
         public string side;
         public string name;
         public string character_id;
+        public string character_title;
         public string enemy_id;
         public int tier;
         public string position;
@@ -1851,6 +1921,7 @@ public sealed class BattleSceneController : MonoBehaviour
         public int max_health;
         public int initial_health;
         public int health;
+        public string[] skills = Array.Empty<string>();
     }
 
     [Serializable]

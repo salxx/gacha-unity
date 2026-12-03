@@ -174,6 +174,7 @@ public class CharacterData
     public string id;
     public string name;
     public string title;
+    public string color;
     public int tier; // 1 to 5 stars (pulled at 1 to 3, upgradeable to 5)
     public int skill_points = 0;
     public CharacterCatalogData data;
@@ -587,6 +588,7 @@ public class GachaReward
     public string character_name;
     public string name;
     public string title;
+    public string color;
     public int tier;
     public string facility;
     public string type; // "character" or "support_card"
@@ -602,6 +604,7 @@ public class GachaReward
         id = id,
         name = name,
         title = title,
+        color = color,
         tier = Tier,
         traits = data?.base_traits ?? new Traits(),
         growth = data?.growth ?? new Traits(),
@@ -661,6 +664,7 @@ public class DailyFeaturedGacha
 {
     public string featured_id;
     public string character_id;
+    public string character_color;
     public string name;
     public string title;
     public string main_trait;
@@ -675,6 +679,12 @@ public class DailyGachaBannersResponse
     public bool success;
     public DailyFeaturedGacha character;
     public DailyFeaturedGacha support_card;
+}
+
+[Serializable]
+public class CharacterCatalogResponse
+{
+    public CharacterData[] characters;
 }
 
 [Serializable]

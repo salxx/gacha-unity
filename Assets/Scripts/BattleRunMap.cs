@@ -31,6 +31,8 @@ public sealed class BattleRunMap : MonoBehaviour
     private static readonly Color FailedNodeColor = new Color(0.72f, 0.32f, 0.32f, 1f);
 
     private readonly List<Vector2> waypointPositions = new List<Vector2>();
+    private readonly Dictionary<string, FinishedTraineeData> partyDetailsByCharacterId =
+        new Dictionary<string, FinishedTraineeData>(StringComparer.Ordinal);
     private GameClient client;
     private Sprite buttonSprite;
     private RectTransform routeContent;
@@ -86,6 +88,7 @@ public sealed class BattleRunMap : MonoBehaviour
     private float rewardTransferStartedAt;
     private int travelPoints;
     private long travelPointsNextAtEpochMs;
+    private int partyDetailsGeneration;
 
     public static BattleRunMap Create(Transform parent, GameClient gameClient, Sprite sprite)
     {
@@ -162,6 +165,7 @@ public sealed class BattleRunMap : MonoBehaviour
         UpdateTotalRewardsText();
         UpdateAbandonButton();
         UpdateFastTravelButton();
+        LoadPartyDetails();
         if (isShowingExpeditionStart)
         {
             expeditionStartSequence = StartCoroutine(PlayExpeditionStartSequence());
@@ -439,7 +443,7 @@ public sealed class BattleRunMap : MonoBehaviour
         abandonButton.onClick.AddListener(ShowAbandonConfirmation);
 
         Image viewportImage = MakeImage(panel.transform, "RouteViewport", ViewportColor,
-            new Vector2(0.07f, 0.13f), new Vector2(0.93f, 0.82f));
+            new Vector2(0.07f, 0.17f), new Vector2(0.93f, 0.82f));
         viewportImage.raycastTarget = true;
         viewportImage.gameObject.AddComponent<RectMask2D>();
         routeViewport = viewportImage.rectTransform;
@@ -449,6 +453,9 @@ public sealed class BattleRunMap : MonoBehaviour
         routeScroll.vertical = true;
         routeScroll.scrollSensitivity = 45f;
         routeScroll.movementType = ScrollRect.MovementType.Clamped;
+        RightClickValuePopup.AddClickHint(panel.transform, "PartyInteractionHint",
+            "Right Mouse: Details", Color.white,
+            new Vector2(0.68f, 0.125f), new Vector2(0.93f, 0.165f), 14f);
 
         routeContent = MakeRect(routeViewport, "Route", Vector2.zero, Vector2.one);
         routeContent.anchorMin = new Vector2(0f, 0f);
@@ -751,7 +758,7 @@ public sealed class BattleRunMap : MonoBehaviour
                 (i - (characterIds.Length - 1) * 0.5f) * PartyPortraitSpacing, 0f);
             Image portrait = portraitRect.gameObject.AddComponent<Image>();
             portrait.preserveAspect = true;
-            portrait.raycastTarget = false;
+            portrait.raycastTarget = true;
             Sprite sprite = Resources.Load<Sprite>("Images/Characters/" + characterIds[i]);
             if (sprite != null)
             {
@@ -760,6 +767,116 @@ public sealed class BattleRunMap : MonoBehaviour
             else
             {
                 portrait.color = new Color(0.38f, 0.56f, 0.72f, 1f);
+            }
+        }
+
+        BindPartyMarkerDetails();
+    }
+
+    private void LoadPartyDetails()
+    {
+        int request = ++partyDetailsGeneration;
+        partyDetailsByCharacterId.Clear();
+        client.FetchBattleTeams(response =>
+        {
+            if (!gameObject.activeInHierarchy || request != partyDetailsGeneration)
+            {
+                return;
+            }
+
+            BattleTeamData selectedTeam = null;
+            foreach (BattleTeamData team in response.teams)
+            {
+                if (team != null && team.team_id == teamId)
+                {
+                    selectedTeam = team;
+                    break;
+                }
+
+            }
+            if (selectedTeam == null || selectedTeam.slots == null)
+            {
+                Debug.LogError($"Could not find expedition team '{teamId}' for party details.", this);
+                return;
+            }
+
+            HashSet<string> selectedTraineeIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (BattleTeamSlotData slot in selectedTeam.slots)
+            {
+                if (slot == null || string.IsNullOrWhiteSpace(slot.trainee_id)
+                    || !selectedTraineeIds.Add(slot.trainee_id))
+                {
+                    Debug.LogError($"Expedition team '{teamId}' contains invalid or duplicate trainee slots.", this);
+                    return;
+                }
+            }
+            client.FetchFinishedTrainees(trainees =>
+            {
+                if (!gameObject.activeInHierarchy || request != partyDetailsGeneration)
+                {
+                    return;
+                }
+
+                Dictionary<string, FinishedTraineeData> traineesById =
+                    new Dictionary<string, FinishedTraineeData>(StringComparer.Ordinal);
+                foreach (FinishedTraineeData finished in trainees)
+                {
+                    if (finished != null && !string.IsNullOrWhiteSpace(finished.trainee_id))
+                    {
+                        traineesById[finished.trainee_id] = finished;
+                    }
+                }
+
+                foreach (string traineeId in selectedTraineeIds)
+                {
+                    if (!traineesById.TryGetValue(traineeId, out FinishedTraineeData finished)
+                        || string.IsNullOrWhiteSpace(finished.trainee?.id))
+                    {
+                        Debug.LogError($"Expedition team references missing trainee '{traineeId}'.", this);
+                        continue;
+                    }
+                    partyDetailsByCharacterId[finished.trainee.id] = finished;
+                }
+                BindPartyMarkerDetails();
+            }, error =>
+            {
+                if (gameObject.activeInHierarchy && request == partyDetailsGeneration)
+                {
+                    Debug.LogError($"Failed to load expedition party details: {error}", this);
+                }
+            });
+        }, error =>
+        {
+            if (gameObject.activeInHierarchy && request == partyDetailsGeneration)
+            {
+                Debug.LogError($"Failed to load expedition team details: {error}", this);
+            }
+        });
+    }
+
+    private void BindPartyMarkerDetails()
+    {
+        if (partyMarker == null)
+        {
+            return;
+        }
+
+        for (int i = 0; i < characterIds.Length && i < partyMarker.childCount; i++)
+        {
+            GameObject portraitObject = partyMarker.GetChild(i).gameObject;
+            Image portrait = portraitObject.GetComponent<Image>();
+            if (portrait == null)
+            {
+                continue;
+            }
+
+            if (partyDetailsByCharacterId.TryGetValue(characterIds[i], out FinishedTraineeData finished))
+            {
+                RightClickValuePopup.BindFinishedTrainee(portraitObject, finished, portrait.sprite);
+            }
+            else
+            {
+                RightClickValuePopup.ClearBinding(portraitObject);
             }
         }
     }

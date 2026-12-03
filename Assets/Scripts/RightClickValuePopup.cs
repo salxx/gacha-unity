@@ -19,6 +19,8 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         public string[] Skills;
         public string[] Events;
         public bool IsFinishedTrainee;
+        public bool HidePositionAffinity;
+        public string BattleSummary;
     }
 
     private sealed class CardPopupData
@@ -31,6 +33,7 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
     private static readonly Color PanelColor = new Color(0.97f, 0.97f, 0.97f, 1f);
     private static readonly Color BackdropColor = new Color(0f, 0f, 0f, 0.9f);
     private static GameObject activePopup;
+    private static Action activePopupClosed;
 
     private string popupTitle;
     private string popupDetails;
@@ -38,6 +41,7 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
     private Canvas popupCanvas;
     private CharacterPopupData characterPopupData;
     private CardPopupData cardPopupData;
+    private Func<Action> onPopupOpening;
 
     public static void BindOwnedCharacter(GameObject target, OwnedCharacterData character, Sprite image)
     {
@@ -91,6 +95,88 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
                 Events = Array.Empty<string>(),
                 IsFinishedTrainee = true
             }, image);
+    }
+
+    public static void BindBattleCombatant(
+        GameObject target,
+        string name,
+        string characterTitle,
+        int tier,
+        Traits traits,
+        int health,
+        int maxHealth,
+        string position,
+        string[] skillIds,
+        Sprite image,
+        Func<Action> onPopupOpening)
+    {
+        BindCharacter(target, name, new CharacterPopupData
+        {
+            CharacterTitle = characterTitle,
+            Tier = tier,
+            BaseTraits = traits,
+            Skills = skillIds ?? Array.Empty<string>(),
+            Events = Array.Empty<string>(),
+            IsFinishedTrainee = true,
+            HidePositionAffinity = true,
+            BattleSummary = $"Health: {health}/{maxHealth}\nPosition: {position}"
+        }, image);
+        target.GetComponent<RightClickValuePopup>().onPopupOpening = onPopupOpening;
+    }
+
+    public static void ClearBinding(GameObject target)
+    {
+        RightClickValuePopup handler = target != null
+            ? target.GetComponent<RightClickValuePopup>()
+            : null;
+        if (handler == null)
+        {
+            return;
+        }
+
+        handler.popupTitle = null;
+        handler.popupDetails = null;
+        handler.popupImage = null;
+        handler.characterPopupData = null;
+        handler.cardPopupData = null;
+        handler.onPopupOpening = null;
+    }
+
+    public static void AddClickHint(
+        Transform parent,
+        string name,
+        string message,
+        Color color,
+        Vector2 anchorMin,
+        Vector2 anchorMax,
+        float fontSize = 15f)
+    {
+        if (parent == null)
+        {
+            Debug.LogError("Cannot add a click hint without a parent.");
+            return;
+        }
+
+        Transform existing = parent.Find(name);
+        TMP_Text hint = existing != null ? existing.GetComponent<TMP_Text>() : null;
+        if (hint == null)
+        {
+            hint = MakeText(parent, name, anchorMin, anchorMax, fontSize);
+        }
+
+        hint.rectTransform.anchorMin = anchorMin;
+        hint.rectTransform.anchorMax = anchorMax;
+        hint.rectTransform.offsetMin = Vector2.zero;
+        hint.rectTransform.offsetMax = Vector2.zero;
+        hint.text = message;
+        hint.color = color;
+        hint.fontSize = fontSize;
+        hint.enableAutoSizing = true;
+        hint.fontSizeMin = Mathf.Min(10f, fontSize);
+        hint.fontSizeMax = fontSize;
+        hint.alignment = TextAlignmentOptions.BottomRight;
+        hint.textWrappingMode = TextWrappingModes.NoWrap;
+        hint.raycastTarget = false;
     }
 
     public static void UpdateImage(GameObject target, Sprite image)
@@ -162,6 +248,11 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
             return;
         }
 
+        if (string.IsNullOrWhiteSpace(popupTitle))
+        {
+            return;
+        }
+
         Canvas canvas = popupCanvas != null ? popupCanvas : GetComponentInParent<Canvas>();
         if (canvas == null)
         {
@@ -169,7 +260,9 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
             return;
         }
 
-        Open(canvas.transform, popupTitle, popupDetails, popupImage, characterPopupData, cardPopupData);
+        Action onPopupClosed = onPopupOpening != null ? onPopupOpening() : null;
+        Open(canvas.transform, popupTitle, popupDetails, popupImage, characterPopupData, cardPopupData,
+            onPopupClosed: onPopupClosed);
     }
 
     private static void Bind(
@@ -193,6 +286,7 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         handler.popupCanvas = popupCanvas;
         handler.characterPopupData = characterPopupData;
         handler.cardPopupData = cardPopupData;
+        handler.onPopupOpening = null;
     }
 
     private static void BindCharacter(
@@ -275,12 +369,12 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         CharacterPopupData characterData,
         CardPopupData cardData,
         Action onContinue = null,
-        bool closeOnBackdrop = true)
+        bool closeOnBackdrop = true,
+        Action onPopupClosed = null)
     {
         if (activePopup != null)
         {
-            activePopup.SetActive(false);
-            Destroy(activePopup);
+            Close();
         }
 
         Image backdrop = MakeImage(parent, "RightClickDetailsPopup", BackdropColor, Vector2.zero, Vector2.one);
@@ -352,6 +446,7 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         }
 
         activePopup.transform.SetAsLastSibling();
+        activePopupClosed = onPopupClosed;
         if (cardFacilityIcon != null)
         {
             Canvas.ForceUpdateCanvases();
@@ -509,30 +604,41 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
             growth.alignment = TextAlignmentOptions.Center;
         }
 
-        string[] positions = { "back", "mid", "close", "front" };
-        string[] affinityValues = character.Affinity == null
-            ? null
-            : new[]
-            {
-                character.Affinity.back,
-                character.Affinity.mid,
-                character.Affinity.close,
-                character.Affinity.front
-            };
-        float affinityColumnWidth = 1f / positions.Length;
-        for (int i = 0; i < positions.Length; i++)
+        if (!character.HidePositionAffinity)
         {
-            float left = i * affinityColumnWidth;
-            float right = left + affinityColumnWidth;
-            TMP_Text position = MakeText(content, $"AffinityPosition_{positions[i]}",
-                new Vector2(left, 0.44f), new Vector2(right, 0.52f), 15f);
-            position.text = positions[i];
-            position.alignment = TextAlignmentOptions.Center;
+            string[] positions = { "back", "mid", "close", "front" };
+            string[] affinityValues = character.Affinity == null
+                ? null
+                : new[]
+                {
+                    character.Affinity.back,
+                    character.Affinity.mid,
+                    character.Affinity.close,
+                    character.Affinity.front
+                };
+            float affinityColumnWidth = 1f / positions.Length;
+            for (int i = 0; i < positions.Length; i++)
+            {
+                float left = i * affinityColumnWidth;
+                float right = left + affinityColumnWidth;
+                TMP_Text position = MakeText(content, $"AffinityPosition_{positions[i]}",
+                    new Vector2(left, 0.44f), new Vector2(right, 0.52f), 15f);
+                position.text = positions[i];
+                position.alignment = TextAlignmentOptions.Center;
 
-            TMP_Text value = MakeText(content, $"AffinityValue_{positions[i]}",
-                new Vector2(left, 0.36f), new Vector2(right, 0.44f), 18f);
-            value.text = affinityValues == null ? "-" : affinityValues[i];
-            value.alignment = TextAlignmentOptions.Center;
+                TMP_Text value = MakeText(content, $"AffinityValue_{positions[i]}",
+                    new Vector2(left, 0.36f), new Vector2(right, 0.44f), 18f);
+                value.text = affinityValues == null ? "-" : affinityValues[i];
+                value.alignment = TextAlignmentOptions.Center;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(character.BattleSummary))
+        {
+            TMP_Text battleSummary = MakeText(content, "BattleSummary",
+                new Vector2(0.02f, 0.18f), new Vector2(0.98f, 0.34f), 18f);
+            battleSummary.text = character.BattleSummary;
+            battleSummary.alignment = TextAlignmentOptions.Center;
         }
 
         if (character.Gear != null && !string.IsNullOrWhiteSpace(character.Gear.name))
@@ -1119,6 +1225,9 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         activePopup = null;
         popup.SetActive(false);
         Destroy(popup);
+        Action onClosed = activePopupClosed;
+        activePopupClosed = null;
+        onClosed?.Invoke();
     }
 
     private static Button AddShield(Image image)

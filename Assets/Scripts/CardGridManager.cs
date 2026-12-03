@@ -57,6 +57,9 @@ public class CardGridManager : MonoBehaviour
         string traineeCharacterId = null)
     {
         onGridCompleteCallback = onItemSelected;
+        RightClickValuePopup.AddClickHint(transform, "CardInteractionHint",
+            "Left Mouse: Select - Right Mouse: Details", new Color(0.1f, 0.1f, 0.1f, 1f),
+            new Vector2(0.61f, 0.015f), new Vector2(0.98f, 0.07f), 14f);
 
         // Clear any old items before populating
         foreach (Transform child in contentPanel)

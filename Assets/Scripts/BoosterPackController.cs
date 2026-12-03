@@ -14,8 +14,15 @@ public class BoosterPackController : MonoBehaviour
     [Header("Booster References")]
     [SerializeField] private RectTransform boosterRoot;
     [SerializeField] private RectTransform boosterCover;
+    [SerializeField] private RectTransform specialBoosterCover;
+    [SerializeField] private Image specialBoosterImage;
+    [SerializeField] private Image specialCharacterImage;
     [SerializeField] private RectTransform[] cardTransforms;
     [SerializeField] private Image[] cardImages;
+
+    private Color specialBoosterOriginalColor;
+    private Sprite specialCharacterOriginalSprite;
+    private RectTransform activeBoosterCover;
 
     [Header("Animation Durations")]
     [SerializeField] private float slideInDuration = 0.6f;
@@ -48,6 +55,19 @@ public class BoosterPackController : MonoBehaviour
     private void Awake()
     {
         BindCardChildren();
+        if (specialBoosterCover != null)
+        {
+            if (specialBoosterImage == null || specialCharacterImage == null)
+            {
+                Debug.LogError("Assign the Booster-Special Image and Character Image references.", specialBoosterCover);
+            }
+            else
+            {
+                specialBoosterOriginalColor = specialBoosterImage.color;
+                specialCharacterOriginalSprite = specialCharacterImage.sprite;
+            }
+        }
+
         InitializePeekPositions();
     }
 
@@ -99,8 +119,39 @@ public class BoosterPackController : MonoBehaviour
 
     public void SetupPulls(GachaReward[] rewards)
     {
+        SetupPulls(rewards, null, false);
+    }
+
+    public void SetupPulls(GachaReward[] rewards, DailyFeaturedGacha featured)
+    {
+        SetupPulls(rewards, featured, featured != null);
+    }
+
+    public void SetupPulls(
+        GachaReward[] rewards, DailyFeaturedGacha featured, bool specialSupportCardBanner)
+    {
         BindCardChildren();
         InitializePeekPositions();
+        bool useSpecialBooster = specialSupportCardBanner || featured != null;
+        activeBoosterCover = useSpecialBooster && specialBoosterCover != null
+            ? specialBoosterCover
+            : boosterCover;
+        if (useSpecialBooster)
+        {
+            if (specialBoosterCover == null || featured == null)
+            {
+                Debug.LogError("The special support-card banner is missing its cover or featured details.", this);
+            }
+            else
+            {
+                ConfigureSpecialBooster(featured);
+            }
+        }
+        else
+        {
+            ResetSpecialBooster();
+        }
+
         activeCount = Mathf.Min(rewards.Length, cardTransforms.Length);
         lastDrawnIndex = -1;
         cachedRewards = rewards;
@@ -161,10 +212,66 @@ public class BoosterPackController : MonoBehaviour
             }
         }
 
-        boosterCover.gameObject.SetActive(true);
-        boosterCover.SetAsLastSibling();
+        boosterCover.gameObject.SetActive(activeBoosterCover == boosterCover);
+        if (specialBoosterCover != null)
+        {
+            specialBoosterCover.gameObject.SetActive(activeBoosterCover == specialBoosterCover);
+        }
+        activeBoosterCover.SetAsLastSibling();
         boosterRoot.anchoredPosition = offscreenRightPosition;
         gameObject.SetActive(true);
+    }
+
+    private void ConfigureSpecialBooster(DailyFeaturedGacha featured)
+    {
+        ResetSpecialBooster();
+
+        if (specialBoosterImage == null || specialCharacterImage == null)
+        {
+            Debug.LogError("Booster-Special image references are not configured.", this);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(featured.character_id))
+        {
+            Debug.LogError("The featured support-card banner has no character_id.", this);
+            return;
+        }
+
+        Sprite characterSprite = Resources.Load<Sprite>($"Images/Characters/{featured.character_id}");
+        if (characterSprite == null)
+        {
+            Debug.LogError($"Featured character image not found at Resources/Images/Characters/{featured.character_id}.", this);
+            return;
+        }
+
+        specialBoosterImage.enabled = true;
+        specialCharacterImage.gameObject.SetActive(true);
+        specialCharacterImage.enabled = true;
+        specialCharacterImage.sprite = characterSprite;
+        specialCharacterImage.color = Color.white;
+        specialCharacterImage.preserveAspect = true;
+
+        if (string.IsNullOrWhiteSpace(featured.character_color)
+            || !ColorUtility.TryParseHtmlString("#" + featured.character_color, out Color characterColor))
+        {
+            Debug.LogError($"The featured banner has an invalid character color for {featured.character_id}.", this);
+            return;
+        }
+
+        specialBoosterImage.color = characterColor;
+    }
+
+    private void ResetSpecialBooster()
+    {
+        if (specialBoosterImage != null)
+        {
+            specialBoosterImage.color = specialBoosterOriginalColor;
+        }
+        if (specialCharacterImage != null)
+        {
+            specialCharacterImage.sprite = specialCharacterOriginalSprite;
+        }
     }
 
     public IEnumerator PlayIntroRoutine(int cardCount)
@@ -259,7 +366,7 @@ public class BoosterPackController : MonoBehaviour
 
         RectTransform card = cardTransforms[cardIndex];
         card.gameObject.SetActive(true);
-        boosterCover.SetAsLastSibling();
+        activeBoosterCover.SetAsLastSibling();
 
         GachaReward reward = (cachedRewards != null && cardIndex < cachedRewards.Length) ? cachedRewards[cardIndex] : null;
         int startTier = (displayedTiers != null && cardIndex < displayedTiers.Length) ? displayedTiers[cardIndex] : (reward?.Tier ?? Tiers.Rare);
@@ -399,7 +506,7 @@ public class BoosterPackController : MonoBehaviour
     {
         StopAllCoroutines();
 
-        boosterCover.gameObject.SetActive(false);
+        activeBoosterCover.gameObject.SetActive(false);
         boosterRoot.anchoredPosition = offscreenRightPosition;
         boosterRoot.localRotation = Quaternion.identity;
 
@@ -450,8 +557,14 @@ public class BoosterPackController : MonoBehaviour
             cardTransforms[i].gameObject.SetActive(false);
         }
 
+        ResetSpecialBooster();
+        activeBoosterCover = boosterCover;
         boosterCover.gameObject.SetActive(true);
         boosterCover.SetAsLastSibling();
+        if (specialBoosterCover != null)
+        {
+            specialBoosterCover.gameObject.SetActive(false);
+        }
         boosterRoot.anchoredPosition = offscreenRightPosition;
         boosterRoot.localRotation = Quaternion.identity;
         lastDrawnIndex = -1;
