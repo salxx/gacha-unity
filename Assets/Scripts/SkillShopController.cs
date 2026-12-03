@@ -197,7 +197,10 @@ public sealed class SkillShopController : MonoBehaviour, IPointerClickHandler
         button.onClick.RemoveAllListeners();
         button.transition = Selectable.Transition.None;
         button.interactable = false;
-        skillText.text = $"<b>{skill.name}</b>{ScalingIcons(skill)}"
+        string tier = skill.id.EndsWith("a", StringComparison.OrdinalIgnoreCase)
+            ? "Basic"
+            : "Advanced";
+        skillText.text = $"<b>{skill.name} ({tier})</b>{ScalingIcons(skill)}"
             + (purchased ? " <color=#4E704A>[Purchased]</color>" : string.Empty)
             + $"\n{DescriptionWithLanes(skill)}";
         cost.gameObject.SetActive(false);

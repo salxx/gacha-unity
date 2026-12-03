@@ -24,6 +24,8 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
     private sealed class CardPopupData
     {
         public SupportCardData Card;
+        public string[] Skills;
+        public string[] Events;
     }
 
     private static readonly Color PanelColor = new Color(0.97f, 0.97f, 0.97f, 1f);
@@ -64,6 +66,31 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
     public static void BindSupportCard(GameObject target, SupportCardData card, Sprite image)
     {
         BindCard(target, card, image);
+    }
+
+    public static void BindFinishedTrainee(
+        GameObject target, FinishedTraineeData finished, Sprite image)
+    {
+        if (finished?.trainee == null)
+        {
+            Debug.LogError("Cannot bind finished trainee details because the trainee data is missing.", target);
+            return;
+        }
+
+        CharacterData trainee = finished.trainee;
+        BindCharacter(target, string.IsNullOrWhiteSpace(trainee.name) ? trainee.id : trainee.name,
+            new CharacterPopupData
+            {
+                CharacterTitle = trainee.title,
+                Tier = trainee.tier,
+                BaseTraits = trainee.traits ?? trainee.data?.base_traits,
+                Growth = trainee.growth ?? trainee.data?.growth,
+                Affinity = trainee.affinity ?? trainee.data?.affinity,
+                Gear = trainee.gear ?? trainee.data?.gear,
+                Skills = trainee.skills ?? Array.Empty<string>(),
+                Events = Array.Empty<string>(),
+                IsFinishedTrainee = true
+            }, image);
     }
 
     public static void UpdateImage(GameObject target, Sprite image)
@@ -181,7 +208,37 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
     private static void BindCard(
         GameObject target, SupportCardData card, Sprite image, Canvas popupCanvas = null)
     {
-        Bind(target, card.title, string.Empty, image, popupCanvas, null, new CardPopupData { Card = card });
+        Bind(target, card.title, string.Empty, image, popupCanvas, null, new CardPopupData
+        {
+            Card = card,
+            Skills = MergeIds(card.skills, card.data?.skills),
+            Events = MergeIds(card.events, card.data?.events)
+        });
+    }
+
+    private static string[] MergeIds(string[] first, string[] second)
+    {
+        List<string> ids = new List<string>();
+        HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+        AddIds(first, seen, ids);
+        AddIds(second, seen, ids);
+        return ids.ToArray();
+    }
+
+    private static void AddIds(string[] source, HashSet<string> seen, List<string> destination)
+    {
+        if (source == null)
+        {
+            return;
+        }
+
+        foreach (string id in source)
+        {
+            if (!string.IsNullOrWhiteSpace(id) && seen.Add(id))
+            {
+                destination.Add(id);
+            }
+        }
     }
 
     private static bool HasCardProgressions(SupportCardStatData stats)
@@ -274,7 +331,7 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         }
         else if (cardData != null)
         {
-            BuildCardLayout(panel.transform, title, cardData.Card);
+            BuildCardLayout(panel.transform, title, cardData, backdrop.gameObject);
         }
         else
         {
@@ -372,7 +429,8 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         }
 
         SelectCharacterTab(0, pages, tabImages);
-        BuildSkillPage(skillsPage.transform, character, popupRoot);
+        BuildSkillPage(skillsPage.transform, character.Skills, character.Events,
+            character.IsFinishedTrainee, popupRoot);
         if (eventsPage != null)
         {
             BuildEventPage(eventsPage.transform, character.Events, popupRoot);
@@ -516,10 +574,11 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         }
     }
 
-    private static void BuildSkillPage(Transform page, CharacterPopupData character, GameObject popupRoot)
+    private static void BuildSkillPage(
+        Transform page, string[] skillIds, string[] eventIds, bool finishedTrainee, GameObject popupRoot)
     {
         RectTransform content = CreateScrollContent(page, "Skills");
-        if (character.Skills == null || character.Skills.Length == 0)
+        if (skillIds == null || skillIds.Length == 0)
         {
             AddContentMessage(content, "No skills available.");
             return;
@@ -529,39 +588,107 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         GameClient client = GameClient.Instance;
         if (client == null)
         {
-            Debug.LogError("Cannot load character skill details because GameClient is unavailable.");
+            Debug.LogError("Cannot load skill details because GameClient is unavailable.", popupRoot);
             ReplaceContentWithMessage(content, "Skill details could not be loaded.");
             return;
         }
 
-        string[] skillIds = (string[])character.Skills.Clone();
-        client.FetchSkillCatalog(skills =>
+        string[] ids = (string[])skillIds.Clone();
+        Action<HashSet<string>> loadSkills = eventSkillIds =>
+        {
+            client.FetchSkillCatalog(skills =>
+            {
+                if (activePopup != popupRoot)
+                {
+                    return;
+                }
+
+                ClearContent(content);
+                Dictionary<string, SkillDefinitionData> skillsById =
+                    new Dictionary<string, SkillDefinitionData>(StringComparer.Ordinal);
+                foreach (SkillDefinitionData skill in skills)
+                {
+                    if (skill != null && !string.IsNullOrWhiteSpace(skill.id))
+                    {
+                        skillsById[skill.id] = skill;
+                    }
+                }
+
+                int displayedSkills = 0;
+                foreach (string skillId in ids)
+                {
+                    if (eventSkillIds.Contains(skillId))
+                    {
+                        continue;
+                    }
+
+                    if (!skillsById.TryGetValue(skillId, out SkillDefinitionData skill))
+                    {
+                        Debug.LogError($"Entity references unknown skill '{skillId}'.", popupRoot);
+                        AddContentMessage(content, $"Missing skill details: {skillId}");
+                        continue;
+                    }
+
+                    GameObject skillItem = SkillShopController.CreateReadOnlySkillItem(
+                        content, skill, false);
+                    if (skillItem != null)
+                    {
+                        displayedSkills++;
+                    }
+                    else
+                    {
+                        AddContentMessage(content, $"Skill details are unavailable: {skill.name}");
+                    }
+                }
+
+                if (displayedSkills == 0 && content.childCount == 0)
+                {
+                    AddContentMessage(content, "No non-event skills available.");
+                }
+            }, error =>
+            {
+                if (activePopup != popupRoot)
+                {
+                    return;
+                }
+
+                Debug.LogError($"Failed to load skill details: {error}", popupRoot);
+                ReplaceContentWithMessage(content, "Skill details could not be loaded.");
+            });
+        };
+
+        if (finishedTrainee || eventIds == null || eventIds.Length == 0)
+        {
+            loadSkills(new HashSet<string>(StringComparer.Ordinal));
+            return;
+        }
+
+        client.FetchTrainingEventCatalog(events =>
         {
             if (activePopup != popupRoot)
             {
                 return;
             }
 
-            ClearContent(content);
-            Dictionary<string, SkillDefinitionData> skillsById =
-                new Dictionary<string, SkillDefinitionData>(StringComparer.Ordinal);
-            foreach (SkillDefinitionData skill in skills)
+            HashSet<string> eventSkillIds = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> entityEventIds = new HashSet<string>(eventIds, StringComparer.Ordinal);
+            foreach (TrainingEventSummaryData item in events)
             {
-                skillsById.Add(skill.id, skill);
-            }
-
-            foreach (string skillId in skillIds)
-            {
-                if (!skillsById.TryGetValue(skillId, out SkillDefinitionData skill))
+                if (item?.skill_ids == null || !entityEventIds.Contains(item.event_id))
                 {
-                    Debug.LogError($"Character references unknown skill '{skillId}'.", popupRoot);
-                    AddContentMessage(content, $"Missing skill details: {skillId}");
                     continue;
                 }
 
-                SkillShopController.CreateReadOnlySkillItem(
-                    content, skill, character.IsFinishedTrainee);
+                foreach (string eventSkillId in item.skill_ids)
+                {
+                    if (!string.IsNullOrWhiteSpace(eventSkillId))
+                    {
+                        eventSkillIds.Add(eventSkillId);
+                    }
+                }
             }
+
+            loadSkills(eventSkillIds);
         }, error =>
         {
             if (activePopup != popupRoot)
@@ -569,7 +696,7 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
                 return;
             }
 
-            Debug.LogError($"Failed to load character skill details: {error}", popupRoot);
+            Debug.LogError($"Failed to load event skills: {error}", popupRoot);
             ReplaceContentWithMessage(content, "Skill details could not be loaded.");
         });
     }
@@ -587,7 +714,7 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         GameClient client = GameClient.Instance;
         if (client == null)
         {
-            Debug.LogError("Cannot load character event details because GameClient is unavailable.");
+            Debug.LogError("Cannot load event details because GameClient is unavailable.", popupRoot);
             ReplaceContentWithMessage(content, "Event details could not be loaded.");
             return;
         }
@@ -600,25 +727,79 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
                 return;
             }
 
-            ClearContent(content);
             Dictionary<string, TrainingEventSummaryData> eventsById =
                 new Dictionary<string, TrainingEventSummaryData>(StringComparer.Ordinal);
             foreach (TrainingEventSummaryData item in events)
             {
-                eventsById.Add(item.event_id, item);
+                if (item != null && !string.IsNullOrWhiteSpace(item.event_id))
+                {
+                    eventsById[item.event_id] = item;
+                }
             }
 
+            List<TrainingEventSummaryData> selectedEvents = new List<TrainingEventSummaryData>();
             foreach (string eventId in ids)
             {
                 if (!eventsById.TryGetValue(eventId, out TrainingEventSummaryData item))
                 {
-                    Debug.LogError($"Character references unknown event '{eventId}'.", popupRoot);
-                    AddContentMessage(content, $"Missing event details: {eventId}");
+                    Debug.LogError($"Entity references unknown event '{eventId}'.", popupRoot);
+                    continue;
+                }
+                selectedEvents.Add(item);
+            }
+
+            HashSet<string> eventSkillIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (TrainingEventSummaryData item in selectedEvents)
+            {
+                if (item.skill_ids == null)
+                {
                     continue;
                 }
 
-                AddEventSummary(content, item);
+                foreach (string skillId in item.skill_ids)
+                {
+                    if (!string.IsNullOrWhiteSpace(skillId))
+                    {
+                        eventSkillIds.Add(skillId);
+                    }
+                }
             }
+
+            Action<SkillDefinitionData[]> displayEvents = skillCatalog =>
+            {
+                if (activePopup != popupRoot)
+                {
+                    return;
+                }
+
+                ClearContent(content);
+                foreach (TrainingEventSummaryData item in selectedEvents)
+                {
+                    AddEventSummary(content, item, popupRoot, skillCatalog);
+                }
+
+                if (selectedEvents.Count == 0)
+                {
+                    AddContentMessage(content, "No event details are available.");
+                }
+            };
+
+            if (eventSkillIds.Count == 0)
+            {
+                displayEvents(Array.Empty<SkillDefinitionData>());
+                return;
+            }
+
+            client.FetchSkillCatalog(displayEvents, error =>
+            {
+                if (activePopup != popupRoot)
+                {
+                    return;
+                }
+
+                Debug.LogError($"Failed to load event skill details: {error}", popupRoot);
+                displayEvents(Array.Empty<SkillDefinitionData>());
+            });
         }, error =>
         {
             if (activePopup != popupRoot)
@@ -626,7 +807,7 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
                 return;
             }
 
-            Debug.LogError($"Failed to load character event details: {error}", popupRoot);
+            Debug.LogError($"Failed to load event details: {error}", popupRoot);
             ReplaceContentWithMessage(content, "Event details could not be loaded.");
         });
     }
@@ -693,24 +874,84 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         }
     }
 
-    private static void AddEventSummary(Transform content, TrainingEventSummaryData summary)
+    private static void AddEventSummary(
+        Transform content,
+        TrainingEventSummaryData summary,
+        GameObject popupRoot,
+        SkillDefinitionData[] skillCatalog)
     {
+        string description = summary.description ?? string.Empty;
+        string[] skillIds = summary.skill_ids ?? Array.Empty<string>();
         Image background = MakeImage(content, $"Event_{summary.event_id}",
             new Color(0.91f, 0.91f, 0.91f, 1f), Vector2.zero, Vector2.one);
         LayoutElement layout = background.gameObject.AddComponent<LayoutElement>();
-        layout.preferredHeight = Mathf.Max(76f, 38f + Mathf.Ceil(summary.description.Length / 58f) * 22f);
+        layout.preferredHeight = Mathf.Max(76f,
+            38f + Mathf.Ceil(description.Length / 48f) * 22f);
 
         TMP_Text text = MakeText(background.transform, "Summary",
-            new Vector2(0.03f, 0.04f), new Vector2(0.97f, 0.96f), 17f);
-        text.text = $"<b>{summary.name}</b>\n{summary.description}";
+            new Vector2(0.03f, 0.04f), skillIds.Length == 0
+                ? new Vector2(0.97f, 0.96f)
+                : new Vector2(0.76f, 0.96f), 17f);
+        text.text = $"<b>{summary.name}</b>\n{description}";
         text.enableAutoSizing = true;
         text.fontSizeMin = 12f;
         text.fontSizeMax = 17f;
         text.alignment = TextAlignmentOptions.MidlineLeft;
+
+        if (skillIds.Length == 0)
+        {
+            return;
+        }
+
+        TMP_Text indicator = MakeText(background.transform, "SkillsIndicator",
+            new Vector2(0.77f, 0.10f), new Vector2(0.97f, 0.90f), 14f);
+        indicator.text = $"Skills\n{skillIds.Length}";
+        indicator.fontStyle = FontStyles.Bold;
+        indicator.alignment = TextAlignmentOptions.Center;
+        indicator.color = new Color(0.22f, 0.42f, 0.20f, 1f);
+
+        Dictionary<string, SkillDefinitionData> skillsById =
+            new Dictionary<string, SkillDefinitionData>(StringComparer.Ordinal);
+        foreach (SkillDefinitionData skill in skillCatalog ?? Array.Empty<SkillDefinitionData>())
+        {
+            if (skill != null && !string.IsNullOrWhiteSpace(skill.id))
+            {
+                skillsById[skill.id] = skill;
+            }
+        }
+
+        List<SkillDefinitionData> popupSkills = new List<SkillDefinitionData>();
+        HashSet<string> addedSkillIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string skillId in skillIds)
+        {
+            if (string.IsNullOrWhiteSpace(skillId) || !addedSkillIds.Add(skillId))
+            {
+                continue;
+            }
+
+            if (skillsById.TryGetValue(skillId, out SkillDefinitionData skill))
+            {
+                popupSkills.Add(skill);
+            }
+            else
+            {
+                popupSkills.Add(new SkillDefinitionData
+                {
+                    id = skillId,
+                    name = skillId,
+                    description = "Skill details are unavailable."
+                });
+            }
+        }
+
+        EventSkillHoverPopup hoverPopup = background.gameObject.AddComponent<EventSkillHoverPopup>();
+        hoverPopup.Initialize(popupRoot.transform, popupSkills.ToArray());
     }
 
-    private static void BuildCardLayout(Transform panel, string name, SupportCardData card)
+    private static void BuildCardLayout(
+        Transform panel, string name, CardPopupData popupData, GameObject popupRoot)
     {
+        SupportCardData card = popupData.Card;
         TMP_Text nameText = MakeText(panel, "CardName",
             new Vector2(0.48f, 0.84f), new Vector2(0.96f, 0.96f), 28f);
         nameText.text = name;
@@ -734,6 +975,43 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
         copyLevel.text = card.CopyLevelDisplay;
         copyLevel.alignment = TextAlignmentOptions.Center;
 
+        Transform content = MakeRect(panel, "CardTabContent",
+            new Vector2(0.48f, 0.10f), new Vector2(0.96f, 0.64f));
+        GameObject statsPage = MakePage(content, "StatsPage");
+        BuildCardStats(statsPage.transform, card);
+        GameObject skillsPage = MakePage(content, "SkillsPage");
+        GameObject eventsPage = MakePage(content, "EventsPage");
+
+        List<GameObject> pages = new List<GameObject> { statsPage, skillsPage, eventsPage };
+        List<Image> tabImages = new List<Image>();
+        string[] tabNames = { "Stats", "Skills", "Events" };
+        float tabWidth = 0.48f / tabNames.Length;
+        for (int i = 0; i < tabNames.Length; i++)
+        {
+            int tabIndex = i;
+            float left = 0.48f + i * tabWidth;
+            Image tabImage = MakeImage(panel, $"Tab_{tabNames[i]}",
+                new Color(0.78f, 0.78f, 0.78f, 1f),
+                new Vector2(left, 0.66f), new Vector2(left + tabWidth, 0.72f));
+            Button tabButton = tabImage.gameObject.AddComponent<Button>();
+            tabButton.targetGraphic = tabImage;
+            tabButton.transition = Selectable.Transition.None;
+            tabButton.navigation = new Navigation { mode = Navigation.Mode.None };
+            tabButton.onClick.AddListener(() => SelectCharacterTab(tabIndex, pages, tabImages));
+
+            TMP_Text tabText = MakeText(tabImage.transform, "Label", Vector2.zero, Vector2.one, 18f);
+            tabText.text = tabNames[i];
+            tabText.alignment = TextAlignmentOptions.Center;
+            tabImages.Add(tabImage);
+        }
+
+        SelectCharacterTab(0, pages, tabImages);
+        BuildSkillPage(skillsPage.transform, popupData.Skills, popupData.Events, false, popupRoot);
+        BuildEventPage(eventsPage.transform, popupData.Events, popupRoot);
+    }
+
+    private static void BuildCardStats(Transform content, SupportCardData card)
+    {
         string facility = string.IsNullOrWhiteSpace(card.facility)
             ? card.data?.facility
             : card.facility;
@@ -768,17 +1046,17 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
             hasProgressions ? stats.recovery_bonus[index].ToString() : "-"
         };
 
-        const float tableTop = 0.68f;
-        const float tableBottom = 0.10f;
-        const float labelRight = 0.74f;
-        const float valueLeft = 0.76f;
+        const float tableTop = 0.95f;
+        const float tableBottom = 0.05f;
+        const float labelRight = 0.54f;
+        const float valueLeft = 0.56f;
         float rowHeight = (tableTop - tableBottom) / labels.Length;
         for (int row = 0; row < labels.Length; row++)
         {
             float top = tableTop - row * rowHeight;
             float bottom = top - rowHeight;
-            TMP_Text label = MakeText(panel, $"CardStatLabel_{row}",
-                new Vector2(0.49f, bottom), new Vector2(labelRight, top), 16f);
+            TMP_Text label = MakeText(content, $"CardStatLabel_{row}",
+                new Vector2(0.02f, bottom), new Vector2(labelRight, top), 16f);
             label.text = labels[row];
             label.alignment = TextAlignmentOptions.MidlineLeft;
             label.enableAutoSizing = true;
@@ -798,9 +1076,9 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
                     }
                     else
                     {
-                        Image facilityIcon = MakeImage(panel, "CardFacilityIcon", Color.white,
+                        Image facilityIcon = MakeImage(content, "CardFacilityIcon", Color.white,
                             new Vector2(valueLeft + 0.05f, bottom + rowHeight * 0.12f),
-                            new Vector2(0.96f - 0.05f, top - rowHeight * 0.12f));
+                            new Vector2(0.98f - 0.05f, top - rowHeight * 0.12f));
                         facilityIcon.sprite = facilitySprite;
                         facilityIcon.preserveAspect = true;
                         facilityIcon.raycastTarget = false;
@@ -809,8 +1087,8 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
             }
             else
             {
-                TMP_Text value = MakeText(panel, $"CardStatValue_{row}",
-                    new Vector2(valueLeft, bottom), new Vector2(0.96f, top), 16f);
+                TMP_Text value = MakeText(content, $"CardStatValue_{row}",
+                    new Vector2(valueLeft, bottom), new Vector2(0.98f, top), 16f);
                 value.text = values[row];
                 value.alignment = TextAlignmentOptions.Center;
                 value.enableAutoSizing = true;
@@ -821,12 +1099,12 @@ public sealed class RightClickValuePopup : MonoBehaviour, IPointerClickHandler
 
             if (row > 0)
             {
-                MakeImage(panel, $"CardStatDivider_{row}", new Color(0.78f, 0.78f, 0.78f, 0.75f),
-                    new Vector2(0.48f, top - 0.001f), new Vector2(0.96f, top + 0.001f));
+                MakeImage(content, $"CardStatDivider_{row}", new Color(0.78f, 0.78f, 0.78f, 0.75f),
+                    new Vector2(0.02f, top - 0.001f), new Vector2(0.98f, top + 0.001f));
             }
         }
 
-        MakeImage(panel, "CardStatColumnDivider", new Color(0.78f, 0.78f, 0.78f, 0.75f),
+        MakeImage(content, "CardStatColumnDivider", new Color(0.78f, 0.78f, 0.78f, 0.75f),
             new Vector2(labelRight, tableBottom), new Vector2(labelRight + 0.002f, tableTop));
     }
 

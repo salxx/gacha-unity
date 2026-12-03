@@ -30,9 +30,11 @@ public class GameClient : Singleton<GameClient>
     private Sprite loginButtonSprite;
     private Button characterSelectorBackgroundButton;
     private Button upgradeButton;
+    private Button collectionButton;
     private TMP_Text battleButtonText;
     private string defaultBattleButtonText;
     private CharacterUpgradeWindow characterUpgradeWindow;
+    private FinishedTraineeCollectionWindow finishedTraineeCollectionWindow;
     private BattleRunMap battleRunMap;
     private string selectedCharacterId;
     private int characterSelectionGeneration;
@@ -94,6 +96,8 @@ public class GameClient : Singleton<GameClient>
             loginButtonSprite = loginScript == null ? null : loginScript.LoginButtonSprite;
             characterUpgradeWindow =
                 CharacterUpgradeWindow.Create(mainCanvas.transform, this, loginButtonSprite);
+            finishedTraineeCollectionWindow =
+                FinishedTraineeCollectionWindow.Create(mainCanvas.transform, this);
             battleRunMap = BattleRunMap.Create(mainCanvas.transform, this, loginButtonSprite);
         }
         if (trainingButton != null)
@@ -106,6 +110,7 @@ public class GameClient : Singleton<GameClient>
             battleButtonText = battleButton.GetComponentInChildren<TMP_Text>(true);
             defaultBattleButtonText = battleButtonText == null ? null : battleButtonText.text;
             CreateUpgradeButton();
+            CreateCollectionButton();
             battleButton.onClick.AddListener(OnBattleButtonClicked);
             battleButton.gameObject.SetActive(false);
         }
@@ -141,6 +146,11 @@ public class GameClient : Singleton<GameClient>
         if (upgradeButton != null)
         {
             upgradeButton.onClick.RemoveListener(OpenCharacterUpgradeWindow);
+        }
+
+        if (collectionButton != null)
+        {
+            collectionButton.onClick.RemoveListener(OpenFinishedTraineeCollection);
         }
 
         if (supportCardTeamSelector != null)
@@ -194,6 +204,10 @@ public class GameClient : Singleton<GameClient>
             if (upgradeButton != null)
             {
                 upgradeButton.gameObject.SetActive(true);
+            }
+            if (collectionButton != null)
+            {
+                collectionButton.gameObject.SetActive(true);
             }
 
             FetchTrainingState();
@@ -358,6 +372,47 @@ public class GameClient : Singleton<GameClient>
         characterUpgradeWindow.Open();
     }
 
+    private void CreateCollectionButton()
+    {
+        if (upgradeButton == null || battleButton == null)
+        {
+            Debug.LogError("Cannot create the home Collection button without the mission and Upgrade buttons.", this);
+            return;
+        }
+
+        collectionButton = Instantiate(battleButton, battleButton.transform.parent, false);
+        collectionButton.gameObject.name = "CollectionButton";
+        RectTransform missionRect = battleButton.GetComponent<RectTransform>();
+        RectTransform upgradeRect = upgradeButton.GetComponent<RectTransform>();
+        RectTransform collectionRect = collectionButton.GetComponent<RectTransform>();
+        collectionRect.anchoredPosition = upgradeRect.anchoredPosition
+            + new Vector2(0f, missionRect.rect.height + 12f);
+        TMP_Text label = collectionButton.GetComponentInChildren<TMP_Text>(true);
+        if (label == null)
+        {
+            Debug.LogError("Could not create the home Collection button label.", this);
+            Destroy(collectionButton.gameObject);
+            collectionButton = null;
+            return;
+        }
+
+        label.text = "Collection";
+        collectionButton.onClick.RemoveAllListeners();
+        collectionButton.onClick.AddListener(OpenFinishedTraineeCollection);
+        collectionButton.gameObject.SetActive(false);
+    }
+
+    private void OpenFinishedTraineeCollection()
+    {
+        if (finishedTraineeCollectionWindow == null)
+        {
+            ShowStatus("Finished trainee collection is unavailable.");
+            return;
+        }
+
+        finishedTraineeCollectionWindow.Open();
+    }
+
     private void HandleCharacterSelected(int selectionGeneration, OwnedCharacterData character)
     {
         if (character == null || string.IsNullOrWhiteSpace(character.character_id))
@@ -494,6 +549,10 @@ public class GameClient : Singleton<GameClient>
         if (upgradeButton != null)
         {
             upgradeButton.gameObject.SetActive(visible);
+        }
+        if (collectionButton != null)
+        {
+            collectionButton.gameObject.SetActive(visible);
         }
     }
 
@@ -1386,17 +1445,29 @@ public class GameClient : Singleton<GameClient>
     public void FetchSkillCatalog(
         Action<SkillDefinitionData[]> onSuccess, Action<string> onError = null)
     {
-        if (skillCatalogCache != null)
+        if (skillCatalogCache != null && skillCatalogCache.Length > 0)
         {
             onSuccess?.Invoke(skillCatalogCache);
             return;
         }
 
+        skillCatalogCache = null;
         StartCoroutine(Get("/database/skills", json =>
         {
             SkillCatalogResponse response = JsonUtility.FromJson<SkillCatalogResponse>(json);
-            if (response == null || !response.success || response.skills == null
-                || Array.Exists(response.skills, skill =>
+            if (response == null || !response.success || response.skills == null)
+            {
+                onError?.Invoke("Invalid skill catalog response from server.");
+                return;
+            }
+
+            if (response.skills.Length == 0)
+            {
+                onError?.Invoke("Skill catalog response contained no skill definitions.");
+                return;
+            }
+
+            if (Array.Exists(response.skills, skill =>
                     skill == null || string.IsNullOrWhiteSpace(skill.id)
                     || string.IsNullOrWhiteSpace(skill.name)
                     || string.IsNullOrWhiteSpace(skill.description)))

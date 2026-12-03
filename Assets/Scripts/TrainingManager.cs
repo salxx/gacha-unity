@@ -1153,9 +1153,12 @@ public class TrainingManager : MonoBehaviour
                 Vector3 scale = actor.localScale;
                 float distance = ((RectTransform)traineeImage.canvas.transform).rect.width * 0.12f;
                 yield return OverlayImageAnimations.Play(actor, animation, distance);
-                actor.anchoredPosition = position;
-                actor.localRotation = rotation;
-                actor.localScale = scale;
+                if (animation != OverlayImageAnimations.Animation.Failure)
+                {
+                    actor.anchoredPosition = position;
+                    actor.localRotation = rotation;
+                    actor.localScale = scale;
+                }
             }
         }
 

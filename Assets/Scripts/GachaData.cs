@@ -127,6 +127,7 @@ public class TrainingEventSummaryData
     public string event_id;
     public string name;
     public string description;
+    public string[] skill_ids = Array.Empty<string>();
 }
 
 [Serializable]
@@ -358,6 +359,7 @@ public class SupportCardData
     public int multiples;
     public int bond = 20; // 0 to 100%
     public string[] skills = Array.Empty<string>();
+    public string[] events = Array.Empty<string>();
     public SupportCardStatData data;
 
     public string CharacterId => !string.IsNullOrWhiteSpace(character_id) ? character_id : characterId;
@@ -387,6 +389,8 @@ public class SupportCardStatData
     public int[] rainbow_bonus = Array.Empty<int>();
     public int[] training_bonus = Array.Empty<int>();
     public int[] recovery_bonus = Array.Empty<int>();
+    public string[] skills = Array.Empty<string>();
+    public string[] events = Array.Empty<string>();
 }
 
 [Serializable]
@@ -623,9 +627,12 @@ public class GachaReward
             facility_priority = this.data.facility_priority,
             rainbow_bonus = this.data.rainbow_bonus,
             training_bonus = this.data.training_bonus,
-            recovery_bonus = this.data.recovery_bonus
+            recovery_bonus = this.data.recovery_bonus,
+            skills = this.data.skills ?? Array.Empty<string>(),
+            events = this.data.events ?? Array.Empty<string>()
         },
-        skills = data?.skills ?? Array.Empty<string>()
+        skills = data?.skills ?? Array.Empty<string>(),
+        events = data?.events ?? Array.Empty<string>()
     };
 
     public string Label
